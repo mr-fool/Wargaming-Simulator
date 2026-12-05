@@ -1,165 +1,124 @@
+# Parameters and Configuration
 
-# MiniSim Parameters and Model Assumptions
+This document covers **general application/runtime configuration and data-documentation conventions**. It is not a catalogue of domain-model, tactical, weapon, targeting, or sensor parameters.
 
-## 1. Purpose
+The guiding rule is simple: document only what the current implementation defines. A UI label is not enough to establish a field's type, unit, default, valid range, or behaviour.
 
-This document explains the general principles governing simulation configuration, numerical resolution, randomization, and interpretation of results in MiniSim.
+## 1. Runtime requirements
 
-Simulation parameters represent inputs to computational models.
+| Setting | Type | Required value | Notes |
+|---|---|---|---|
+| Node.js runtime | Runtime version | `20+` | Used by the frontend and Node.js backend projects. |
+| Python runtime | Runtime version | `3.9+` | Used by the Python engine integration. |
+| npm | Package manager | Version bundled with the installed Node.js release | Install dependencies separately at the repository root and in `mini-services/minisim-api/`. |
 
-Their presence in the application does not establish that they correspond to validated real-world quantities.
+## 2. Environment variables
 
-## 2. Parameter Categories
+### `PYTHON_BIN`
 
-Simulation parameters can generally be classified into the following categories:
-
-| Category | Description |
+| Attribute | Value |
 |---|---|
-| Initial Conditions | Values defining the starting state of a simulation |
-| Numerical Settings | Parameters controlling computational execution |
-| Environmental Assumptions | Simplified conditions used by a model |
-| Model Configuration | Inputs controlling implemented mathematical behaviour |
-| Randomization | Settings controlling stochastic processes |
-| Visualization | Settings controlling graphical presentation |
+| Name | `PYTHON_BIN` |
+| Purpose | Selects the Python executable name/path used by the backend integration. |
+| Type | String |
+| Documented default | `python` |
+| Example override | `py` (PowerShell on some Windows installations) |
+| Scope | Environment of the backend process |
 
-The availability of individual parameters depends on the implemented simulation module.
+PowerShell example:
 
-## 3. Numerical Resolution
+```powershell
+$env:PYTHON_BIN = "py"
+cd mini-services/minisim-api
+npm run dev
+```
 
-A simulation time step determines how frequently the engine updates its internal state.
+If the variable is not set, the documented fallback is `python`. Confirm the implementation before changing that fallback.
 
-A smaller time step increases temporal resolution and may reduce certain numerical integration errors.
+## 3. Application endpoints and ports
 
-However, a smaller time step does not automatically guarantee greater physical accuracy.
+The documented browser frontend is opened at:
 
-The quality of numerical results depends on:
+| Component | Address | Source |
+|---|---|---|
+| Frontend development server | `http://localhost:3000` | Project setup instructions |
 
-- The mathematical model.
-- The numerical integration method.
-- Initial conditions.
-- Parameter assumptions.
-- Model simplifications.
-- Implementation correctness.
+The backend address and port are not specified here because they should be copied from the current service configuration rather than guessed. If the backend port changes, update the README, this table, and any relevant development configuration together.
 
-Time-step selection should therefore be evaluated through appropriate numerical tests rather than assumed to improve accuracy in every situation.
+## 4. General field documentation standard
 
-## 4. Randomness and Reproducibility
+For each user-facing application field that is safe and appropriate to document, use this template:
 
-Some computational simulations use randomization to represent uncertain or variable inputs.
-
-A random seed can be used to initialize a pseudorandom number generator.
-
-Using the same seed and configuration may produce repeatable results when all relevant random processes use the same controlled generator.
-
-Reproducibility may also depend on:
-
-- Software version.
-- Dependency versions.
-- Execution environment.
-- Numerical libraries.
-- Parallel processing behaviour.
-- Other sources of randomness.
-
-A fixed seed alone should not be treated as proof of deterministic execution.
-
-## 5. Model Assumptions
-
-Simplified simulation models necessarily make assumptions about the systems they represent.
-
-These assumptions should be documented clearly.
-
-A model description should identify:
-
-1. The purpose of the model.
-2. Its mathematical assumptions.
-3. Its input parameters.
-4. Its expected outputs.
-5. Its known limitations.
-6. The extent of available testing or validation.
-
-Model complexity should not be confused with model accuracy.
-
-## 6. Interpretation of Results
-
-Simulation results are computational outputs generated under defined assumptions.
-
-They should not automatically be interpreted as:
-
-- Empirical measurements.
-- Real-world performance predictions.
-- Independently validated engineering results.
-- Evidence of operational effectiveness.
-
-A visually detailed result does not necessarily represent an accurate physical model.
-
-## 7. Verification and Validation
-
-Verification and validation are distinct activities.
-
-### 7.1 Software Verification
-
-Verification evaluates whether the software implementation behaves according to its intended specification.
-
-Examples include:
-
-- Testing mathematical functions.
-- Checking input and output consistency.
-- Testing boundary conditions.
-- Comparing deterministic outputs.
-- Identifying numerical instability.
-
-### 7.2 Model Validation
-
-Validation evaluates whether a model adequately represents the intended real-world phenomenon for a specified purpose.
-
-Depending on the application, this may require:
-
-- Comparison with empirical observations.
-- Comparison with independently established reference models.
-- Sensitivity analysis.
-- Uncertainty quantification.
-- Independent review.
-
-Passing software tests does not establish scientific validity.
-
-## 8. Reporting Simulation Experiments
-
-For research and reproducibility, experiments should report:
-
-- Software version and source revision.
-- Simulation configuration.
-- Initial conditions.
-- Parameter values.
-- Random seed.
-- Number of simulation runs.
-- Numerical settings.
-- Model assumptions.
-- Testing methodology.
-- Known limitations.
-- Statistical uncertainty where applicable.
-
-Results should be reported with sufficient information to allow other researchers to understand and reproduce the experiment.
-
-## 9. Limitations
-
-MiniSim is an experimental software framework.
-
-Its parameters and computational models may be simplified or illustrative.
-
-Unless independently established, numerical values should not be interpreted as empirically validated measurements or real-world specifications.
-
-The framework should not be used as the sole basis for operational, engineering, safety-critical, or policy decisions.
-
-## 10. Documentation Policy
-
-Documentation should distinguish between the following levels of implementation:
-
-| Classification | Meaning |
+| Attribute | What to record |
 |---|---|
-| Implemented | Functionality exists in the source code |
-| Tested | Functionality has been covered by automated tests |
-| Benchmarked | Results have been compared against an independent reference |
-| Validated | Evidence supports the model for a defined application |
-| Experimental | Functionality is under development or has limited verification |
+| Field name | Exact key/property name used by the application. |
+| Display label | Text shown in the interface, if different from the key. |
+| Description | Plain-language explanation of the field's purpose. |
+| Data type | String, number, integer, boolean, enum, array, object, or other actual type. |
+| Required? | Whether omission is rejected, accepted, or replaced with a default. |
+| Default | Exact default from source code or schema; write “none” if no default exists. |
+| Units | Exact unit, if defined by the implementation. Otherwise write “not specified”. |
+| Allowed values/range | Actual validation constraints, not guessed recommendations. |
+| Validation | What the application checks and what happens when validation fails. |
+| Example | A minimal, non-sensitive example that matches the schema. |
+| Source | File and symbol that define or validate the field. |
 
-These classifications should only be assigned when supporting evidence exists.
+Do not fill in a value merely to make the table look complete. Use “not defined in code” or “not verified” when appropriate.
+
+## 5. Types, units, and defaults
+
+### Numeric values
+
+For every numeric field, distinguish:
+- integer from floating-point;
+- whether zero is valid;
+- whether negative values are accepted;
+- whether the field is optional;
+- whether the code applies a default;
+- whether the field has a unit.
+
+A numeric value does not imply a unit. Never infer metres, kilometres, seconds, degrees, percentages, or any other unit from the field name alone.
+
+### Enumerated values
+
+List only values accepted by the current schema or validation logic. Include the behaviour for an unknown value.
+
+### Booleans
+
+State the actual default. Do not assume an omitted boolean is equivalent to `false` unless the implementation does so.
+
+### Arrays and objects
+
+Document the expected shape, whether an empty collection is accepted, and whether nested properties are required. Use the schema or validation code as the source of truth.
+
+## 6. Validation and error handling
+
+Document validation at the layer where it occurs:
+
+- frontend validation improves the user experience but is not a substitute for backend validation;
+- backend validation should reject malformed or unsupported input before passing it to another process;
+- process-level errors should be surfaced as clear application errors;
+- error messages should identify the invalid field where practical without exposing secrets or sensitive data.
+
+For each validation rule, record the source file and test that verifies it, if one exists.
+
+## 7. Recommended configuration table for future additions
+
+Use this format when adding a verified general application setting:
+
+| Name | Type | Default | Units | Allowed values | Description | Defined in |
+|---|---|---|---|---|---|---|
+| `PYTHON_BIN` | String | `python` | N/A | Executable name or path | Python executable used by the backend integration | Verify backend implementation |
+
+## 8. Keeping this document accurate
+
+Before adding a parameter:
+
+1. Find its definition in source code or a schema.
+2. Find where it is validated and where its default is applied.
+3. Check tests for edge cases.
+4. Confirm the unit from implementation or an authoritative project specification.
+5. Record the source location.
+6. Update this document whenever the implementation changes.
+
+If a field's unit, default, or accepted range cannot be confirmed, say so explicitly rather than supplying a plausible-sounding value.

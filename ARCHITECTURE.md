@@ -1,203 +1,168 @@
+# Architecture
 
-# MiniSim Software Architecture
+This document describes the software architecture visible at the repository level. It focuses on application boundaries and developer orientation rather than domain-specific simulation algorithms.
 
-## 1. Overview
+## 1. System overview
 
-MiniSim uses a multi-component architecture consisting of a frontend application, backend service, Python simulation engine, visualization interface, and desktop application wrapper.
+The repository is organised as a multi-part application:
 
-The architecture separates user interaction, simulation execution, and result presentation.
+- **Frontend:** a Next.js/TypeScript application under `src/`.
+- **Backend service:** a separate Node.js project under `mini-services/minisim-api/`.
+- **Python engine:** the backend is responsible for invoking the Python engine.
+- **Desktop shell:** Electron integration under `electron/`.
+- **Static assets:** files served by the frontend from `public/`.
 
-The primary components are:
+The browser and desktop experiences share the frontend application. Desktop mode adds the Electron shell; browser mode runs the frontend and backend as separate development processes.
 
-1. Frontend application.
-2. Backend API.
-3. Python simulation engine.
-4. Visualization layer.
-5. Electron desktop application.
+## 2. Repository map
 
-## 2. Technology Stack
-
-| Component | Technology | Responsibility |
+| Path | Responsibility | Notes |
 |---|---|---|
-| Frontend | Next.js | Application interface and routing |
-| UI Framework | React | Component rendering and interaction |
-| Language | TypeScript | Frontend application development |
-| State Management | Zustand | Frontend state management |
-| Backend | Node.js | API handling and execution coordination |
-| Simulation Engine | Python | Computational simulation execution |
-| Visualization | Web technologies | Presentation of simulation results |
-| Desktop Wrapper | Electron | Desktop application entry point |
+| `src/` | Frontend application source | Next.js/TypeScript application code. Inspect this directory for current route, component, and library names. |
+| `public/` | Static assets | Frontend-served assets such as images and other public files. |
+| `electron/` | Desktop integration | Electron-related startup and packaging code. |
+| `mini-services/minisim-api/` | Backend service | Separate Node.js project; coordinates requests that require the Python engine. |
+| `package.json` | Root project manifest | Root scripts and dependencies. |
+| `package-lock.json` | Root dependency lock | Reproducible npm dependency resolution for the root project. |
+| `next.config.ts` | Next.js configuration | Framework configuration. |
+| `tsconfig.json` | TypeScript configuration | TypeScript compiler settings. |
+| `eslint.config.mjs` | Lint configuration | ESLint rules/configuration. |
+| `postcss.config.mjs` | CSS processing configuration | PostCSS setup. |
+| `ARCHITECTURE.md` | This document | High-level software map. |
+| `PARAMETERS.md` | Configuration reference | General runtime and data-documentation conventions. |
 
-## 3. Component Responsibilities
+This table intentionally records only responsibilities supported by the repository layout and project-level documentation. Add specific source-file names only after checking that they still exist and confirming their role in the code.
 
-### 3.1 Frontend
+## 3. Runtime modes
 
-The frontend provides the primary user interface.
+### Browser development mode
 
-Its responsibilities include:
+The browser workflow uses two independently started processes:
 
-- Displaying application interfaces.
-- Collecting scenario configuration.
-- Managing frontend application state.
-- Submitting simulation requests.
-- Displaying simulation results.
-- Providing access to visualization and playback functionality.
+1. The backend development process runs from `mini-services/minisim-api`.
+2. The frontend development process runs from the repository root.
+3. The user opens the frontend at `http://localhost:3000`.
+4. The frontend communicates with the backend for work that requires the Python engine.
 
-### 3.2 Backend
+Both processes must remain available during a browser session.
 
-The backend acts as the coordination layer between the frontend and simulation engine.
+### Desktop mode
 
-Its general responsibilities include:
+The root `npm run desktop` command is the documented desktop entry point. It starts the desktop application workflow and opens an Electron window.
 
-- Receiving application requests.
-- Processing simulation-related inputs.
-- Coordinating simulation execution.
-- Handling responses from the simulation process.
-- Returning results to the frontend.
+The exact process orchestration is implementation-dependent; consult the current root scripts and `electron/` source before changing startup behaviour.
 
-Input validation, execution limits, and error handling should be implemented and tested at the backend boundary.
+## 4. High-level request lifecycle
 
-### 3.3 Python Simulation Engine
+The documented application boundary can be represented as:
 
-The Python engine performs the computational work associated with simulation execution.
+```text
+User
+  |
+  v
+Frontend (Next.js / TypeScript, src/)
+  |
+  v
+Backend service (mini-services/minisim-api/)
+  |
+  v
+Python engine
+  |
+  v
+Backend response
+  |
+  v
+Frontend presentation
+```
 
-Its responsibilities depend on the implemented simulation modules.
+This is a conceptual component diagram, not a specification of the transport protocol, request schema, or internal engine algorithm. Those details should be documented only from the corresponding implementation and tests.
 
-The engine should remain logically separated from frontend presentation code so that computational models can be tested independently.
+## 5. Component responsibilities
 
-### 3.4 Visualization Layer
+### Frontend — `src/`
 
-The visualization layer presents simulation results through graphical interfaces.
+The frontend is responsible for the user-facing application: presenting screens, collecting user input, initiating application actions, and displaying returned information.
 
-It is responsible for displaying returned simulation data and providing playback or inspection functionality where implemented.
+When documenting individual frontend files, record:
+- the route or UI area the file belongs to;
+- whether it is a page, reusable component, hook, utility, or type definition;
+- the data it receives and emits at the application boundary;
+- any user-visible loading and error states.
 
-Visualization is a presentation mechanism. It does not independently establish the physical accuracy or validity of the underlying simulation.
+### Backend — `mini-services/minisim-api/`
 
-### 3.5 Electron Desktop Application
+The backend is a separate Node.js service. The project documentation identifies it as the component that runs or coordinates the Python engine.
 
-Electron provides a desktop application entry point.
+When documenting backend files, record:
+- the service entry point;
+- how it is started;
+- how it locates the Python executable;
+- how it reports process failures;
+- the frontend-facing API contract, based on the actual route and validation code.
 
-It allows the application to be launched in a desktop environment while retaining its web-based interface architecture.
+Do not document an endpoint, port, or payload shape unless it has been verified in source code.
 
-Desktop security settings, renderer isolation, navigation restrictions, and application permissions should be reviewed as part of ongoing development.
+### Python engine
 
-## 4. General Execution Lifecycle
+The Python engine performs the computation delegated by the backend. Keep its software integration contract separate from domain-specific model details.
 
-A typical simulation workflow follows this general sequence:
+Useful general integration documentation includes:
+- supported Python version;
+- how the executable is selected (`PYTHON_BIN`);
+- input/output serialization format, if verified;
+- process exit and error handling;
+- dependency installation requirements.
 
-1. The user configures a scenario through the frontend.
-2. The frontend prepares the corresponding configuration data.
-3. The frontend submits a request to the backend.
-4. The backend processes the request.
-5. The backend coordinates execution of the Python simulation engine.
-6. The simulation engine generates computational results.
-7. The backend returns the results to the frontend.
-8. The visualization layer presents the returned data.
+### Electron — `electron/`
 
-The exact implementation details depend on the current application version and individual simulation modules.
+Electron provides the desktop application integration. Keep desktop-specific lifecycle, window configuration, and packaging instructions in this area of the documentation.
 
-## 5. Data and State Management
+### Static assets — `public/`
 
-The frontend uses Zustand for application state management.
+The `public/` directory contains assets made available to the frontend. Document asset ownership and licensing when adding files.
 
-Frontend state and simulation execution state should be treated as separate concerns.
+## 6. Development commands
 
-The frontend is responsible for user-interface state, while the backend and simulation engine are responsible for execution-related data.
+From the repository root:
 
-Simulation inputs and outputs should use documented data structures to reduce inconsistencies between application components.
+```bash
+npm install
+npm run dev
+```
 
-## 6. Error Handling and Reliability
+For the backend, from `mini-services/minisim-api`:
 
-The application should account for failures across component boundaries.
+```bash
+npm install
+npm run dev
+```
 
-Recommended practices include:
+For the desktop entry point, from the repository root:
 
-- Validating incoming configuration data.
-- Handling unavailable simulation processes.
-- Returning meaningful API error responses.
-- Preventing incomplete execution results from being treated as successful.
-- Cleaning up temporary execution resources.
-- Recording relevant execution errors.
-- Avoiding exposure of sensitive internal error information to the frontend.
+```bash
+npm run desktop
+```
 
-These are engineering requirements and should not be considered implemented until verified in the source code.
+The root and backend are separate npm projects, so install dependencies in both locations.
 
-## 7. Testing Strategy
+## 7. Error boundaries and diagnostics
 
-Testing should be separated into several categories.
+For maintainability, errors should be distinguishable by layer:
 
-### Static Checks
+- **Frontend errors:** input/display issues and failed backend communication.
+- **Backend errors:** request validation, process startup, and service-level failures.
+- **Python process errors:** missing executable, non-zero exit, or invalid output.
+- **Desktop errors:** Electron startup and window lifecycle problems.
 
-Examples include:
+Log enough information to diagnose a failure, but avoid logging secrets, personal data, or unnecessarily sensitive user input.
 
-- TypeScript type checking.
-- Linting.
-- Dependency checks.
-- Application build verification.
+## 8. Safe documentation maintenance
 
-### Unit Testing
+When the implementation changes:
 
-Individual application components and computational functions should be tested independently.
-
-### Integration Testing
-
-Integration tests should verify communication between:
-
-- Frontend and backend.
-- Backend and simulation engine.
-- Simulation engine and result-processing components.
-
-### Regression Testing
-
-Regression tests should identify unintended changes in application behaviour after software updates.
-
-### Model Verification
-
-Computational models should be checked against analytically predictable cases or independently established reference results where appropriate.
-
-Software testing and model validation are separate activities.
-
-## 8. Reproducibility
-
-Reproducibility depends on the complete simulation configuration.
-
-Relevant information includes:
-
-- Application version.
-- Source revision.
-- Scenario configuration.
-- Initial conditions.
-- Random seed.
-- Simulation settings.
-- Dependency versions.
-- Execution environment.
-
-A fixed random seed alone does not guarantee reproducibility if other sources of randomness or nondeterministic execution remain.
-
-## 9. Architectural Limitations
-
-MiniSim is an experimental simulation framework.
-
-The architecture provides separation between application presentation, backend coordination, and computational execution.
-
-However, architectural separation does not establish:
-
-- Scientific validity of simulation models.
-- Physical accuracy of simulated behaviour.
-- Operational reliability.
-- Comprehensive test coverage.
-- Suitability for safety-critical decision-making.
-
-These properties require independent assessment and supporting evidence.
-
-## 10. Future Development Considerations
-
-Potential general software improvements include:
-
-- Automated unit and integration testing.
-- Versioned simulation configuration formats.
-- Structured execution logging.
-- Improved API input validation.
-- Dependency and security auditing.
-- Automated reproducibility checks.
-- Documentation of implemented features and known limitations.
+1. Verify directory and file names against the current branch.
+2. Confirm the actual startup commands in `package.json` files.
+3. Confirm environment-variable names and defaults in code.
+4. Confirm API contracts from route handlers and their tests.
+5. Keep software integration documentation separate from domain-model documentation.
+6. Do not invent units, defaults, constraints, or behaviour that are not enforced by the implementation.

@@ -1,140 +1,162 @@
-
 # MiniSim
 
-**An Experimental Simulation and Visualization Framework**
+MiniSim is a desktop/web application with a browser-based interface and a Python simulation engine. The repository includes a Next.js/TypeScript frontend, an Electron desktop wrapper, and a separate backend service that launches the Python engine.
 
-MiniSim is a Python-based simulation application with a web and desktop interface. It provides an environment for constructing simplified scenarios, executing simulations, and visualizing their results through an interactive 3D interface.
+> **Scope and limitations:** MiniSim is an experimental, simplified simulation project. Its output should be treated as illustrative software output, not as validated real-world analysis or operational guidance. Do not use it to make real-world safety, security, or operational decisions.
 
-The project combines a web-based scenario editor, a Node.js backend, a Python simulation engine, and a 3D visualization interface.
+## Contents
 
-## Project Overview
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Run the application](#run-the-application)
+- [Application workflow](#application-workflow)
+- [Repository layout](#repository-layout)
+- [Configuration](#configuration)
+- [Troubleshooting](#troubleshooting)
+- [Documentation](#documentation)
 
-MiniSim is designed as a lightweight and extensible environment for simulation experimentation and visualization.
+## Requirements
 
-The application is intended to support:
+- Node.js 20 or later
+- Python 3.9 or later
+- npm (included with Node.js)
 
-- Configurable simulation scenarios.
-- Programmatic scenario execution.
-- Visualization of simulated entities and events.
-- Review and playback of simulation results.
-- Experimentation with simplified mathematical models.
+The project README indicates that the Python engine has no additional package-install step. If that changes, update this section to match the engine's actual dependency manifest.
 
-MiniSim is an experimental software project. Its simulation outputs should be interpreted as computational results generated under defined assumptions, not as validated predictions of real-world events.
+Check your installed versions:
 
-## Technology Stack
+```bash
+node --version
+npm --version
+python --version
+```
 
-| Component | Technology |
-|---|---|
-| Frontend | Next.js, React, TypeScript |
-| State Management | Zustand |
-| Backend | Node.js |
-| Simulation Engine | Python |
-| Visualization | Web-based 3D rendering |
-| Desktop Application | Electron |
-
-## Project Structure
-
-The application is organized into several components:
-
-- **Frontend:** Provides the user interface for scenario configuration and visualization.
-- **Backend:** Coordinates application requests and simulation execution.
-- **Simulation Engine:** Executes the underlying computational models.
-- **Visualization:** Displays simulation results through an interactive interface.
-- **Desktop Application:** Provides a desktop entry point using Electron.
-
-For additional details, see [ARCHITECTURE.md](ARCHITECTURE.md).
-
-For configuration and model assumptions, see [PARAMETERS.md](PARAMETERS.md).
+On Windows, make sure Python is added to `PATH` during installation.
 
 ## Installation
 
-### Requirements
-
-- Node.js 20 or later.
-- Python 3.9 or later.
-- npm.
-
-### Install Dependencies
-
-From the repository root:
+Run these commands from the repository root:
 
 ```bash
 npm install
-```
-
-Install the API dependencies:
-
-```bash
 cd mini-services/minisim-api
 npm install
 cd ../..
 ```
 
-Ensure that the required Python dependencies are installed according to the simulation engine's dependency configuration.
+This installs the root application dependencies and the backend service dependencies.
 
-## Running MiniSim
+## Run the application
 
-### Desktop Application
+### Desktop mode
+
+From the repository root:
 
 ```bash
 npm run desktop
 ```
 
-### Web Application
+The desktop command starts the application components and opens the desktop window.
 
-Start the backend:
+### Browser mode
+
+Use two terminal windows.
+
+**Terminal 1 — backend service**
 
 ```bash
 cd mini-services/minisim-api
 npm run dev
 ```
 
-In another terminal, start the frontend:
+**Terminal 2 — frontend**
+
+From the repository root:
 
 ```bash
 npm run dev
 ```
 
-Open:
+Then open:
 
+```text
 http://localhost:3000
-
-The availability of individual features depends on the installed dependencies and the current application configuration.
-
-## Development Commands
-
-The root project provides the following development commands:
-
-```bash
-npm run lint
-npm run typecheck
-npm run build
 ```
 
-These commands perform static checks and application build verification. They do not constitute comprehensive functional testing or scientific validation of the simulation models.
+Keep both development processes running while using the browser version.
 
-## Model Assumptions and Limitations
+## Application workflow
 
-MiniSim uses simplified computational models and configurable assumptions.
+At a high level, the application workflow is:
 
-Important limitations include:
+1. Open the application.
+2. Choose an available example or create a new workspace.
+3. Review and edit the information exposed by the interface.
+4. Submit a run request.
+5. Review the returned result in the application.
 
-- Numerical parameters may be illustrative rather than empirically derived.
-- Visual realism does not establish physical accuracy.
-- Results depend on model assumptions, initial conditions, and implementation details.
-- Numerical outputs should not be interpreted as independently validated real-world measurements.
-- Reproducibility depends on consistent inputs, randomization settings, software versions, and execution conditions.
+The exact fields and domain-specific behaviour are intentionally not specified in this general software guide. See `PARAMETERS.md` for the supported application/runtime configuration conventions.
 
-See [PARAMETERS.md](PARAMETERS.md) for further discussion.
+## Repository layout
 
-## Development Status
+```text
+.
+├── electron/                    # Electron desktop integration
+├── mini-services/
+│   └── minisim-api/              # Backend service project
+├── public/                      # Static frontend assets
+├── src/                         # Frontend application source
+├── ARCHITECTURE.md              # Software structure and component boundaries
+├── PARAMETERS.md                # General application/runtime configuration
+├── package.json                 # Root scripts and dependencies
+├── package-lock.json            # Root dependency lockfile
+├── next.config.ts               # Next.js configuration
+├── tsconfig.json                # TypeScript configuration
+├── eslint.config.mjs             # ESLint configuration
+└── postcss.config.mjs            # PostCSS configuration
+```
 
-MiniSim is an experimental project under active development.
+This is the repository-level map. Consult the source tree for the current implementation-level file names; avoid relying on stale file lists in documentation.
 
-Features, interfaces, model implementations, and configuration options may change between releases.
+## Configuration
 
-Not all components have undergone comprehensive automated testing or independent validation.
+The currently documented environment override is:
 
-## License
+| Variable | Purpose | Default |
+|---|---|---|
+| `PYTHON_BIN` | Executable name/path used when the backend needs to invoke Python. | `python` |
 
-See the repository's LICENSE file for applicable licensing terms.
+For example, in PowerShell, if your Python executable is exposed as `py`:
+
+```powershell
+$env:PYTHON_BIN = "py"
+```
+
+Set environment variables in the terminal/session used to start the backend.
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| The interface cannot reach the backend | Confirm the backend is running from `mini-services/minisim-api` with `npm run dev`. |
+| The backend reports that Python cannot be started | Run `python --version`. If your executable has a different name, set `PYTHON_BIN` before starting the backend. |
+| The page does not load | Confirm the frontend process is running from the repository root and use `http://localhost:3000`. |
+| Some map or visual assets are missing | Check whether the asset requires an internet connection. The project README notes that some geographic outlines and fonts are downloaded at runtime. |
+
+## Documentation
+
+- `ARCHITECTURE.md` — application components, responsibilities, and the high-level request lifecycle.
+- `PARAMETERS.md` — general runtime configuration, data conventions, and documentation rules for application fields.
+
+## Contributing to the documentation
+
+When adding or changing a documented setting:
+
+1. Confirm it exists in the current source code.
+2. Record its exact name and accepted type.
+3. State its default only when the code defines one.
+4. State units only when the implementation defines or consistently enforces them.
+5. Explain validation and error behaviour.
+6. Include a safe, non-operational example where useful.
+
+Do not infer defaults, units, or validation rules from a UI label alone.
