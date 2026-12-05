@@ -10,7 +10,7 @@
 :root {
   /* Layout idea: a results wall. A wide 3D theatre view with the orbit view
      beside it, a strip of four follow cameras underneath, and a timeline along
-     the bottom. Single dark theme by choice, shared with minisim Studio. */
+     the bottom. Single dark theme by choice, shared with Wargaming Simulator. */
   color-scheme: dark;
   --ink: #0d1422;
   --panel: #151e30;
@@ -109,9 +109,9 @@ button, input, select { font: inherit; color: inherit; }
         <label for="scenario">Scenario</label> <select id="scenario"></select>
         <label for="seed">Seed</label> <input id="seed" type="number" min="1" max="99999" value="3">
         <button class="btn primary" type="submit">Run and replay</button>
-        <a class="btn" href="./">Studio</a>
       </span>
     </form>
+    <button class="btn" id="btn-save" type="button" title="Download the current run as a replay JSON file">Save replay</button>
     <label class="btn filebtn" id="file-btn">Open replay file<input id="file" type="file" accept=".json,application/json"></label>
     <div class="note" id="note" aria-live="polite"></div>
   </header>
@@ -842,6 +842,21 @@ function frame(now) {
 // ---- controls ------------------------------------------------------------------------------------------
 $("btn-play").addEventListener("click", () => { if (!playing && R && T >= R.end) T = 0; setPlaying(!playing); });
 $("scrub").addEventListener("input", () => { T = Number($("scrub").value); });
+
+// Save the current run as a downloadable replay JSON file.
+$("btn-save").addEventListener("click", () => {
+  if (!R) { note("No run to save yet. Hit Run first.", true); return; }
+  const blob = new Blob([JSON.stringify(R, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = (R.name || "replay").replace(/[^a-z0-9_-]/gi, "_") + ".json";
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  note("Saved " + a.download);
+});
 for (const key of Object.keys(show)) $("show-" + key).addEventListener("change", e => { show[key] = e.target.checked; });
 $("terrain-style").addEventListener("change", () => { if (R) { mesh = buildMesh(54, 36); } });
 
@@ -879,7 +894,10 @@ $("file").addEventListener("change", async e => {
   e.target.value = "";
 });
 
-if (LOCAL) {
+// Only show the local run-form when running standalone (not embedded in an iframe).
+// When embedded, the parent React app drives the replay data via postMessage.
+const EMBEDDED = window.parent !== window;
+if (LOCAL && !EMBEDDED) {
   $("local").hidden = false;
   fetch("api/scenarios").then(r => r.json()).then(names => {
     names.forEach(n => $("scenario").add(new Option(n.replace(/\.json$/, "").replace(/_/g, " "), n)));

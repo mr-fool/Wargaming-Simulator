@@ -1,5 +1,5 @@
 /**
- * Electron main process — turns minisim Studio into a desktop app.
+ * Electron main process — turns Wargaming Simulator into a desktop app.
  *
  * Run with:  npm run desktop
  *
@@ -42,16 +42,23 @@ function log(line) {
   console.log(`[wargaming-sim] ${line}`);
 }
 
+// Strip non-ASCII characters (Unicode box-drawing, checkmarks, arrows) from
+// child process output so the terminal shows clean ASCII on Windows consoles
+// that default to CP437/CP1252 instead of UTF-8.
+function stripNonAscii(buf) {
+  return buf.toString('utf8').replace(/[^\x20-\x7E\n\r\t]/g, '').replace(/\r\n/g, '\n');
+}
+
 function startBackend() {
   log('starting backend on port 3031 ...');
   backendProc = spawn(npxCmd, ['tsx', 'index.ts'], {
     cwd: BACKEND_DIR,
     shell: true,
-    env: { ...process.env, PYTHON_BIN: process.env.PYTHON_BIN || (isWin ? 'python' : 'python3') },
+    env: { ...process.env, PYTHON_BIN: process.env.PYTHON_BIN || (isWin ? 'python' : 'python3'), FORCE_COLOR: '0', NO_COLOR: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  backendProc.stdout.on('data', (d) => process.stdout.write(`[api] ${d}`));
-  backendProc.stderr.on('data', (d) => process.stderr.write(`[api] ${d}`));
+  backendProc.stdout.on('data', (d) => process.stdout.write(`[api] ${stripNonAscii(d)}`));
+  backendProc.stderr.on('data', (d) => process.stderr.write(`[api] ${stripNonAscii(d)}`));
   backendProc.on('exit', (code) => {
     if (!shuttingDown) log(`backend exited with code ${code}`);
   });
@@ -63,11 +70,12 @@ function startNext() {
     cwd: ROOT,
     shell: true,
     // Tell the frontend to talk directly to the local backend (no Caddy needed).
-    env: { ...process.env, NEXT_PUBLIC_API_BASE: 'http://localhost:3031' },
+    // FORCE_COLOR=0 and NO_COLOR=1 make Next.js use plain ASCII in its output.
+    env: { ...process.env, NEXT_PUBLIC_API_BASE: 'http://localhost:3031', FORCE_COLOR: '0', NO_COLOR: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  nextProc.stdout.on('data', (d) => process.stdout.write(`[web] ${d}`));
-  nextProc.stderr.on('data', (d) => process.stderr.write(`[web] ${d}`));
+  nextProc.stdout.on('data', (d) => process.stdout.write(`[web] ${stripNonAscii(d)}`));
+  nextProc.stderr.on('data', (d) => process.stderr.write(`[web] ${stripNonAscii(d)}`));
   nextProc.on('exit', (code) => {
     if (!shuttingDown) log(`Next.js exited with code ${code}`);
   });
@@ -106,7 +114,7 @@ async function createWindow() {
     height: 1000,
     minWidth: 1100,
     minHeight: 700,
-    title: 'minisim Studio',
+    title: 'Wargaming Simulator',
     backgroundColor: '#0b0f1a',
     autoHideMenuBar: true,
     webPreferences: {
