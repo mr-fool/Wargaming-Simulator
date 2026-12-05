@@ -9,7 +9,7 @@ The guiding rule is simple: document only what the current implementation define
 | Setting | Type | Required value | Notes |
 |---|---|---|---|
 | Node.js runtime | Runtime version | `20+` | Used by the frontend and Node.js backend projects. |
-| Python runtime | Runtime version | `3.9+` | Used by the Python engine integration. |
+| Python runtime | Runtime version | `3.9+` | Used by the Python engine integration. Standard library only; no packages to install (see README). |
 | npm | Package manager | Version bundled with the installed Node.js release | Install dependencies separately at the repository root and in `mini-services/minisim-api/`. |
 
 ## 2. Environment variables
@@ -21,9 +21,10 @@ The guiding rule is simple: document only what the current implementation define
 | Name | `PYTHON_BIN` |
 | Purpose | Selects the Python executable name/path used by the backend integration. |
 | Type | String |
-| Documented default | `python` |
+| Default | `python` on Windows, `python3` on macOS/Linux |
 | Example override | `py` (PowerShell on some Windows installations) |
-| Scope | Environment of the backend process |
+| Scope | Environment of the backend process (also passed through by `npm run desktop`) |
+| Defined in | `mini-services/minisim-api/index.ts`, constant `PYTHON_BIN`; same rule in `electron/main.cjs`, `startBackend()` |
 
 PowerShell example:
 
@@ -33,17 +34,57 @@ cd mini-services/minisim-api
 npm run dev
 ```
 
-If the variable is not set, the documented fallback is `python`. Confirm the implementation before changing that fallback.
+If the variable is not set, the backend uses `python` on Windows and `python3` on other platforms. The value is not validated; if it cannot be started, the run request fails and the error is returned to the frontend.
+
+### `NEXT_PUBLIC_API_BASE`
+
+| Attribute | Value |
+|---|---|
+| Name | `NEXT_PUBLIC_API_BASE` |
+| Purpose | Base address the frontend uses for all backend requests. |
+| Type | String (URL, no trailing slash) |
+| Default | `http://localhost:3031` |
+| Scope | Environment of the frontend process; read when the frontend starts. `npm run desktop` sets it to `http://localhost:3031`. |
+| Defined in | `src/lib/api.ts`, constant `BASE`; set in `electron/main.cjs`, `startNext()` |
 
 ## 3. Application endpoints and ports
 
-The documented browser frontend is opened at:
+| Component | Address | Configurable? | Defined in |
+|---|---|---|---|
+| Frontend development server | `http://localhost:3000` | No (fixed in scripts) | `package.json` (`dev`, `start`), `electron/main.cjs` (`NEXT_URL`) |
+| Backend service | `http://localhost:3031` | No (constant) | `mini-services/minisim-api/index.ts` (`PORT`); also `electron/main.cjs` (`BACKEND_URL`) and `src/lib/api.ts` (`BASE`) |
 
-| Component | Address | Source |
-|---|---|---|
-| Frontend development server | `http://localhost:3000` | Project setup instructions |
+If the backend port changes, update all three locations above, the README, and this table together.
 
-The backend address and port are not specified here because they should be copied from the current service configuration rather than guessed. If the backend port changes, update the README, this table, and any relevant development configuration together.
+### Backend endpoints
+
+All responses are JSON. Errors are returned as `{"error": "<message>"}`.
+
+| Method | Path | Purpose | Calls Python? |
+|---|---|---|---|
+| GET | `/health` | Liveness check; returns `{"ok": true, "port": 3031, "ts": <time>}` | No |
+| GET | `/presets` | Unit and satellite templates offered by the editor | No |
+| GET | `/scenarios` | List of bundled scenario files (excluding `catalogue.json`) | No |
+| GET | `/scenarios/<name>` | One scenario file; `<name>` may contain letters, digits, `_` and `-` | No |
+| GET | `/catalogue` | The satellite catalogue (`catalogue.json`) | No |
+| GET | `/empty-space` | A blank space scenario | No |
+| POST | `/run` | Runs a scenario; body `{"scenario": {...}, "seed": <number, optional>}`. The frontend always sends `seed: 7` (`src/app/page.tsx`). | `run_scenario.py` |
+| POST | `/verify-mission` | Checks one object's mission steps; body `{"scenario": {...}, "object": "<name>"}` | `verify_mission.py` |
+
+Defined in `mini-services/minisim-api/index.ts` (the `createServer` route handler).
+
+### Python process contract
+
+The backend writes the request body to a temporary JSON file, runs `<PYTHON_BIN> <script> <file>`, and deletes the file afterwards (`runPython()` in `index.ts`). The script prints one JSON object to standard output.
+
+| Outcome | Backend response |
+|---|---|
+| Exit code 0 and valid JSON output | `200` with the script's JSON |
+| Non-zero exit code | `500` with `error` set to the script's standard-error output |
+| Exit code 0 but output is not JSON | `500` with `error: "bad python output"` |
+| Process takes longer than 60 seconds | Process is stopped; treated as a failure (`500`) |
+
+The process runs synchronously, so the backend handles one request at a time while Python is running.
 
 ## 4. General field documentation standard
 
@@ -93,6 +134,8 @@ Document the expected shape, whether an empty collection is accepted, and whethe
 
 ## 6. Validation and error handling
 
+**Current state:** the backend does not validate request bodies. It passes them unchanged to Python, and validation happens only where the Python engine rejects bad input (reported as a `500` with Python's error text). The frontend shows the last part of that message. There are no automated tests in the repository yet.
+
 Document validation at the layer where it occurs:
 
 - frontend validation improves the user experience but is not a substitute for backend validation;
@@ -108,7 +151,8 @@ Use this format when adding a verified general application setting:
 
 | Name | Type | Default | Units | Allowed values | Description | Defined in |
 |---|---|---|---|---|---|---|
-| `PYTHON_BIN` | String | `python` | N/A | Executable name or path | Python executable used by the backend integration | Verify backend implementation |
+| `PYTHON_BIN` | String | `python` (Windows), `python3` (macOS/Linux) | N/A | Executable name or path; not validated | Python executable used by the backend integration | `mini-services/minisim-api/index.ts` (`PYTHON_BIN`) |
+| `NEXT_PUBLIC_API_BASE` | String | `http://localhost:3031` | N/A | URL; not validated | Backend address used by the frontend | `src/lib/api.ts` (`BASE`) |
 
 ## 8. Keeping this document accurate
 
@@ -116,7 +160,7 @@ Before adding a parameter:
 
 1. Find its definition in source code or a schema.
 2. Find where it is validated and where its default is applied.
-3. Check tests for edge cases.
+3. Check tests for edge cases (none exist yet; note this when documenting).
 4. Confirm the unit from implementation or an authoritative project specification.
 5. Record the source location.
 6. Update this document whenever the implementation changes.
