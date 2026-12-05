@@ -35,6 +35,121 @@ export default function Home() {
   const setRunError = useStore((s) => s.setRunError);
   const setRunResult = useStore((s) => s.setRunResult);
 
+  // ---- load a scenario file into the editor ----
+  // Reads the file from the backend, turns its objects/units into editor
+  // entries, and keeps the original file (baseScenario) so Run can send back
+  // everything the editor doesn't show.
+  async function loadScenario(name: string, list?: ScenarioSummary[]) {
+    const currentPresets = useStore.getState().presets;
+    try {
+      let data: Record<string, unknown>;
+      if (name === "empty-space") {
+        data = await api.getEmptySpace();
+      } else {
+        data = await api.getScenario(name);
+      }
+      const summary = (list ?? scenarios).find((s) => s.name === name);
+      const isSpace = data.domain === "space" || summary?.domain === "space";
+      setScenario(name, (data.name as string) || summary?.title || name);
+      setDomain(isSpace ? "space" : "air-ground");
+      setWorld({
+        width: (data.world as { width?: number })?.width ?? 300,
+        height: (data.world as { height?: number })?.height ?? 200,
+        end_time: data.end_time as number,
+        dt: data.dt as number,
+      });
+
+      if (isSpace) {
+        // Catalogue objects only carry a name in the scenario file; look up
+        // the real entry so the editor shows the object's actual orbit.
+        const rawObjects = (data.objects as Record<string, unknown>[]) || [];
+        let catalogue: Record<string, Record<string, unknown>> = {};
+        if (rawObjects.some((o) => o.from_catalogue)) {
+          try {
+            const cat = await api.getCatalogue();
+            catalogue = Object.fromEntries(cat.objects.map((c) => [c.name, c as unknown as Record<string, unknown>]));
+          } catch {
+            /* fall back to the bare reference */
+          }
+        }
+        const objects = rawObjects.map((spec) => {
+          const o = spec.from_catalogue ? { ...(catalogue[spec.from_catalogue as string] ?? {}), ...spec } : spec;
+          return {
+            id: uid("obj"),
+            presetKey: "leo-sat",
+            name: (o.name as string) || (o.from_catalogue as string) || "Object",
+            side: (o.side as "blue" | "red") || "none",
+            orbit: (o.orbit as SpaceOrbit) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
+            dv_kms: o.dv_kms as number | undefined,
+            avoid: o.avoid as boolean | undefined,
+            payload: (o.payload as { type: string; min_elev_deg: number }) || null,
+            signature: o.signature as number | undefined,
+            sequence: ((o.sequence as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+            sensors: ((o.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+            from_catalogue: o.from_catalogue as string | undefined,
+            kind: o.kind as string | undefined,
+            spec: { ...spec },
+          };
+        }) as SpaceObjectEntry[];
+        const stations = ((data.stations as Record<string, unknown>[]) || []).map((s) => ({
+          id: uid("stn"),
+          presetKey: "ground-radar-site",
+          name: s.name as string,
+          side: (s.side as "blue" | "red") || "blue",
+          lat: s.lat as number,
+          lon: s.lon as number,
+          sensors: ((s.sensors as Record<string, unknown>[]) || []).map((x) => ({ ...x })),
+          spec: { ...s },
+        })) as SpaceStationEntry[];
+        useStore.setState({
+          baseScenario: data,
+          spaceObjects: objects,
+          spaceStations: stations,
+          airUnits: [],
+          selectedId: objects[0]?.id ?? null,
+        });
+      } else {
+        const templates = (data.templates as Record<string, Record<string, unknown>>) || {};
+        const platforms = (data.platforms as Record<string, unknown>[]) || [];
+        const units: AirUnitEntry[] = platforms.map((p) => {
+          const tplName = p.template as string;
+          // Fold the platform's own keys (behaviors, fuel, home, ...) into a
+          // private copy of its template: the loader applies platform keys
+          // on top of the template, so this is what the engine would use.
+          const { name, side, pos, template: _t, altitude, heading, waypoints, ...own } = p;
+          void _t;
+          const tpl: Record<string, unknown> = { ...(templates[tplName] || {}), ...own };
+          if (tpl.kind === undefined && tplName) tpl.kind = tplName;   // loader's default
+          const presetKey = guessPresetKey(tpl, currentPresets);
+          const xyz = (pos as number[]) || [0, 0];
+          return {
+            id: uid("u"),
+            presetKey,
+            name: name as string,
+            side: (side as "blue" | "red") || "blue",
+            pos: [xyz[0], xyz[1]] as [number, number],
+            altitude_km: (altitude as number | undefined) ?? (xyz.length > 2 ? xyz[2] : undefined),
+            heading_deg: (heading as number) ?? 0,       // engine default
+            speed_kms: tpl.max_speed as number | undefined,
+            waypoints: waypoints as number[][] | undefined,
+            template: tpl,
+          };
+        });
+        useStore.setState({
+          baseScenario: data,
+          airUnits: units,
+          spaceObjects: [],
+          spaceStations: [],
+          selectedId: units[0]?.id ?? null,
+        });
+      }
+      // clear run result when switching scenario
+      setRunResult(null);
+    } catch (e: unknown) {
+      setBootError(e instanceof Error ? e.message : String(e));
+    }
+  }
+
   // ---- bootstrap: scenarios + presets ----
   useEffect(() => {
     (async () => {
@@ -51,120 +166,6 @@ export default function Home() {
       }
     })();
   }, []);
-
-  // ---- load a scenario into the editor state ----
-  const loadScenario = useCallback(
-    async (name: string, list?: ScenarioSummary[]) => {
-      try {
-        let data: Record<string, unknown>;
-        if (name === "empty-space") {
-          data = await api.getEmptySpace();
-        } else {
-          data = await api.getScenario(name);
-        }
-        const summary = (list ?? scenarios).find((s) => s.name === name);
-        const isSpace = data.domain === "space" || summary?.domain === "space";
-        setScenario(name, (data.name as string) || summary?.title || name);
-        setDomain(isSpace ? "space" : "air-ground");
-        setWorld({
-          width: (data.world as { width?: number })?.width ?? 300,
-          height: (data.world as { height?: number })?.height ?? 200,
-          end_time: data.end_time as number,
-          dt: data.dt as number,
-        });
-
-        if (isSpace) {
-          // Catalogue objects only carry a name in the scenario file; look up
-          // the real entry so the editor shows the object's actual orbit.
-          const rawObjects = (data.objects as Record<string, unknown>[]) || [];
-          let catalogue: Record<string, Record<string, unknown>> = {};
-          if (rawObjects.some((o) => o.from_catalogue)) {
-            try {
-              const cat = await api.getCatalogue();
-              catalogue = Object.fromEntries(cat.objects.map((c) => [c.name, c as unknown as Record<string, unknown>]));
-            } catch {
-              /* fall back to the bare reference */
-            }
-          }
-          const objects = rawObjects.map((spec) => {
-            const o = spec.from_catalogue ? { ...(catalogue[spec.from_catalogue as string] ?? {}), ...spec } : spec;
-            return {
-              id: uid("obj"),
-              presetKey: "leo-sat",
-              name: (o.name as string) || (o.from_catalogue as string) || "Object",
-              side: (o.side as "blue" | "red") || "none",
-              orbit: (o.orbit as SpaceOrbit) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
-              dv_kms: o.dv_kms as number | undefined,
-              avoid: o.avoid as boolean | undefined,
-              payload: (o.payload as { type: string; min_elev_deg: number }) || null,
-              signature: o.signature as number | undefined,
-              sequence: ((o.sequence as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
-              sensors: ((o.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
-              from_catalogue: o.from_catalogue as string | undefined,
-              kind: o.kind as string | undefined,
-              spec: { ...spec },
-            };
-          }) as SpaceObjectEntry[];
-          const stations = ((data.stations as Record<string, unknown>[]) || []).map((s) => ({
-            id: uid("stn"),
-            presetKey: "ground-radar-site",
-            name: s.name as string,
-            side: (s.side as "blue" | "red") || "blue",
-            lat: s.lat as number,
-            lon: s.lon as number,
-            sensors: ((s.sensors as Record<string, unknown>[]) || []).map((x) => ({ ...x })),
-            spec: { ...s },
-          })) as SpaceStationEntry[];
-          useStore.setState({
-            baseScenario: data,
-            spaceObjects: objects,
-            spaceStations: stations,
-            airUnits: [],
-            selectedId: objects[0]?.id ?? null,
-          });
-        } else {
-          const templates = (data.templates as Record<string, Record<string, unknown>>) || {};
-          const platforms = (data.platforms as Record<string, unknown>[]) || [];
-          const units: AirUnitEntry[] = platforms.map((p) => {
-            const tplName = p.template as string;
-            // Fold the platform's own keys (behaviors, fuel, home, ...) into a
-            // private copy of its template: the loader applies platform keys
-            // on top of the template, so this is what the engine would use.
-            const { name, side, pos, template: _t, altitude, heading, waypoints, ...own } = p;
-            void _t;
-            const tpl: Record<string, unknown> = { ...(templates[tplName] || {}), ...own };
-            if (tpl.kind === undefined && tplName) tpl.kind = tplName;   // loader's default
-            const presetKey = guessPresetKey(tpl, presets);
-            const xyz = (pos as number[]) || [0, 0];
-            return {
-              id: uid("u"),
-              presetKey,
-              name: name as string,
-              side: (side as "blue" | "red") || "blue",
-              pos: [xyz[0], xyz[1]] as [number, number],
-              altitude_km: (altitude as number | undefined) ?? (xyz.length > 2 ? xyz[2] : undefined),
-              heading_deg: (heading as number) ?? 0,       // engine default
-              speed_kms: tpl.max_speed as number | undefined,
-              waypoints: waypoints as number[][] | undefined,
-              template: tpl,
-            };
-          });
-          useStore.setState({
-            baseScenario: data,
-            airUnits: units,
-            spaceObjects: [],
-            spaceStations: [],
-            selectedId: units[0]?.id ?? null,
-          });
-        }
-        // clear run result when switching scenario
-        setRunResult(null);
-      } catch (e: unknown) {
-        setBootError(e instanceof Error ? e.message : String(e));
-      }
-    },
-    [scenarios, setScenario, setDomain, setWorld, setRunResult, presets],
-  );
 
   // ---- add an asset from a preset ----
   const addAsset = useCallback(

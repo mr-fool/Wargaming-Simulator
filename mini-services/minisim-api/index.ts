@@ -1,5 +1,8 @@
 /**
- * minisim-api — FastAPI-style bridge that wraps the real minisim Python engine.
+ * minisim-api — a small HTTP server between the web page and the Python engine.
+ * Each /run or /verify-mission request starts Python (run_scenario.py or
+ * verify_mission.py) with the request saved to a temporary JSON file and sends
+ * back whatever Python prints.
  *
  * Endpoints:
  *   GET  /scenarios                      list bundled scenarios
@@ -10,8 +13,7 @@
  *   POST /run                            run a scenario (space or air-ground) and return replay data
  *   GET  /health
  *
- * Listens on port 3031. Reached from the Next app via the gateway with
- * ?XTransformPort=3031 on every request.
+ * Listens on http://localhost:3031 (see src/lib/api.ts on the web side).
  */
 import { spawn, spawnSync } from "node:child_process";
 import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
@@ -273,7 +275,9 @@ const server = createServer(async (req, res) => {
 
     // GET /scenarios
     if (path === "/scenarios" && req.method === "GET") {
-      const files = readdirSync(SCENARIO_DIR).filter(f => f.endsWith(".json"));
+      // catalogue.json is a list of satellites other scenarios pull from
+      // ("from_catalogue"), not a scenario you can run, so leave it out.
+      const files = readdirSync(SCENARIO_DIR).filter(f => f.endsWith(".json") && f !== "catalogue.json");
       const out = files.map(f => {
         const name = f.replace(/\.json$/, "");
         let data: any = {};
@@ -360,7 +364,6 @@ server.listen(PORT, () => {
 function scenarioDescription(name, data): string {
   switch (name) {
     case "orbital_watch": return "Blue ISR satellites vs red rendezvous inspector; ground radars + optical sites.";
-    case "catalogue":    return "Notional catalogue of rocket bodies and satellites for 'add from catalogue'.";
     case "overwatch":    return "Border Patrol with a blue imaging satellite passing overhead.";
     case "border_patrol":return "Classic blue-on-red ground/air battle over hilly terrain.";
     case "escort_mission":return "Plug-in demo: escort Owl with Hawks while red attacks.";

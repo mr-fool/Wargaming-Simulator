@@ -4,8 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "tsx index.ts",
-    "dev:hot": "tsx watch index.ts",
-    "dev:bun": "bun --hot index.ts"
+    "dev:hot": "tsx watch index.ts"
   },
   "dependencies": {},
   "devDependencies": {

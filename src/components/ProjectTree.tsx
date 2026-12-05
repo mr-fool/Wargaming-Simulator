@@ -126,7 +126,7 @@ export function ProjectTree({ scenarios, onPickScenario, onAddAsset, onNewScenar
               side="blue"
               open={openSections.blue}
               onToggle={() => toggle("blue")}
-              entries={airUnits.filter((u) => u.side === "blue").map((u) => ({ id: u.id, name: u.name, kind: u.kind || u.presetKey }))}
+              entries={airUnits.filter((u) => u.side === "blue").map((u) => ({ id: u.id, name: u.name, kind: (u.template.kind as string) || u.presetKey }))}
               selectedId={selectedId}
               onSelect={setSelected}
               onRemove={removeAirUnit}
@@ -135,7 +135,7 @@ export function ProjectTree({ scenarios, onPickScenario, onAddAsset, onNewScenar
               side="red"
               open={openSections.red}
               onToggle={() => toggle("red")}
-              entries={airUnits.filter((u) => u.side === "red").map((u) => ({ id: u.id, name: u.name, kind: u.kind || u.presetKey }))}
+              entries={airUnits.filter((u) => u.side === "red").map((u) => ({ id: u.id, name: u.name, kind: (u.template.kind as string) || u.presetKey }))}
               selectedId={selectedId}
               onSelect={setSelected}
               onRemove={removeAirUnit}

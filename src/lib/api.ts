@@ -1,11 +1,7 @@
-// API client for the minisim-api backend.
+// API client: how the web page talks to the backend (mini-services/minisim-api).
 //
-// Two modes:
-//   1. Through the sandbox Caddy gateway — every request adds ?XTransformPort=3031
-//      so the gateway knows which internal port to proxy to.
-//   2. Direct localhost — when running locally without Caddy, set
-//      NEXT_PUBLIC_API_BASE=http://localhost:3031 in a .env.local file
-//      (or just edit USE_CADDY below to false).
+// The backend listens on http://localhost:3031. To point the page somewhere
+// else, set NEXT_PUBLIC_API_BASE (for example in a .env.local file).
 import type {
   Catalogue,
   Preset,
@@ -14,61 +10,38 @@ import type {
   VerifyResult,
 } from "./types";
 
-const PORT = 3031;
+const BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3031";
 
-// Toggle this for local development (no Caddy).
-// Set it to `false` when running on your own machine, or set the env var
-// NEXT_PUBLIC_API_BASE=http://localhost:3031 in a .env.local file.
-const USE_CADDY = process.env.NEXT_PUBLIC_API_BASE === undefined;
-const BASE = process.env.NEXT_PUBLIC_API_BASE || "";
+const UNREACHABLE =
+  `Cannot reach the backend at ${BASE}. Start it with: cd mini-services/minisim-api && npm run dev`;
 
-function apiUrl(path: string): string {
-  if (USE_CADDY) {
-    return `${path}?XTransformPort=${PORT}`;
-  }
-  return `${BASE}${path}`;
-}
-
-async function getJson<T>(path: string): Promise<T> {
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;
   try {
-    r = await fetch(apiUrl(path), { headers: { Accept: "application/json" } });
-  } catch (e) {
-    throw new Error(USE_CADDY
-      ? `Cannot reach backend. If running locally, create .env.local with NEXT_PUBLIC_API_BASE=http://localhost:3031 and start the backend on port 3031.`
-      : `Cannot reach backend at ${BASE}. Is the minisim-api service running?`);
-  }
-  if (!r.ok) {
-    // Truncate body — Next.js 404 returns a full HTML page that's useless in a status bar.
-    const body = await r.text();
-    const snippet = body.slice(0, 120).replace(/\s+/g, " ").trim();
-    throw new Error(USE_CADDY
-      ? `${r.status} — backend not reachable via Caddy. Set NEXT_PUBLIC_API_BASE=http://localhost:3031 in .env.local and restart.`
-      : `${r.status} from backend: ${snippet || "(empty response)"}`);
-  }
-  return r.json();
-}
-
-async function postJson<T>(path: string, body: unknown): Promise<T> {
-  let r: Response;
-  try {
-    r = await fetch(apiUrl(path), {
-      method: "POST",
+    r = await fetch(`${BASE}${path}`, {
+      ...init,
       headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify(body),
     });
-  } catch (e) {
-    throw new Error(USE_CADDY
-      ? `Cannot reach backend. If running locally, create .env.local with NEXT_PUBLIC_API_BASE=http://localhost:3031 and start the backend on port 3031.`
-      : `Cannot reach backend at ${BASE}. Is the minisim-api service running?`);
+  } catch {
+    throw new Error(UNREACHABLE);
   }
   if (!r.ok) {
-    const txt = await r.text();
-    const snippet = txt.slice(0, 200).replace(/\s+/g, " ").trim();
-    throw new Error(`${r.status}: ${snippet || "(empty response)"}`);
+    // The backend sends {"error": "..."}; show just the message, shortened.
+    const text = await r.text();
+    let msg = text;
+    try {
+      msg = (JSON.parse(text) as { error?: string }).error ?? text;
+    } catch {
+      /* not JSON */
+    }
+    throw new Error(`${r.status}: ${msg.slice(-300).replace(/\s+/g, " ").trim() || "(empty response)"}`);
   }
   return r.json();
 }
+
+const getJson = <T,>(path: string) => request<T>(path);
+const postJson = <T,>(path: string, body: unknown) =>
+  request<T>(path, { method: "POST", body: JSON.stringify(body) });
 
 export const api = {
   health: () => getJson<{ ok: boolean; port: number; ts: number }>("/health"),
