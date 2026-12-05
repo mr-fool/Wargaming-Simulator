@@ -11,18 +11,31 @@ export interface AirUnitEntry {
   side: "blue" | "red";
   pos: [number, number];      // x, y km
   altitude_km?: number;       // for air
-  heading_deg: number;
+  heading_deg: number;        // engine convention: 0 = +x (east), counter-clockwise
   speed_kms?: number;
-  waypoints?: [number, number][];
-  template: Record<string, unknown>;  // full template snapshot from preset
+  waypoints?: number[][];     // [x, y] or [x, y, altitude_km], kept as loaded
+  // Full template snapshot. For units loaded from a scenario file, any
+  // per-platform keys (behaviors, fuel, home, ...) are folded in here, so the
+  // editor's changes are the ones the engine sees.
+  template: Record<string, unknown>;
 }
+
+// Any orbit form minisim accepts: circular {alt_km, inc_deg, raan_deg, u_deg},
+// elements {a_km, e, ...}, {tle: [...]} or {intercept: {...}}.
+export type SpaceOrbit = {
+  alt_km?: number;
+  inc_deg?: number;
+  raan_deg?: number;
+  u_deg?: number;
+  [key: string]: unknown;
+};
 
 export interface SpaceObjectEntry {
   id: string;
   presetKey: string;          // e.g. "leo-sat", "geo-sat"
   name: string;
   side: "blue" | "red";
-  orbit: { alt_km?: number; inc_deg: number; raan_deg: number; u_deg: number };
+  orbit: SpaceOrbit;
   dv_kms?: number;
   avoid?: boolean;
   payload?: { type: string; min_elev_deg: number } | null;
@@ -31,6 +44,7 @@ export interface SpaceObjectEntry {
   sensors: Record<string, unknown>[];
   from_catalogue?: string;    // pull object from catalogue.json by name
   kind?: string;              // rocket body | satellite | debris
+  spec?: Record<string, unknown>;  // the object exactly as loaded (keeps keys the editor doesn't show)
 }
 
 export interface SpaceStationEntry {
@@ -41,6 +55,7 @@ export interface SpaceStationEntry {
   lat: number;
   lon: number;
   sensors: Record<string, unknown>[];
+  spec?: Record<string, unknown>;  // the station exactly as loaded
 }
 
 interface AppState {
@@ -52,6 +67,11 @@ interface AppState {
   scenarioName: string;
   scenarioTitle: string;
   setScenario: (name: string, title: string) => void;
+
+  // The scenario file as loaded (null for a from-scratch scenario). Run sends
+  // it back with the editor's changes applied, so keys the editor does not
+  // show (terrain, plugins, constellations, targets, settings, ...) survive.
+  baseScenario: Record<string, unknown> | null;
 
   // world / sim settings
   worldWidth: number;
@@ -108,6 +128,8 @@ export const useStore = create<AppState>((set) => ({
   scenarioName: "orbital_watch",
   scenarioTitle: "Orbital Watch",
   setScenario: (name, title) => set({ scenarioName: name, scenarioTitle: title }),
+
+  baseScenario: null,
 
   worldWidth: 300,
   worldHeight: 200,

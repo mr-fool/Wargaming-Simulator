@@ -1207,6 +1207,10 @@
     grid-template-columns: 0 1fr;
   }
 
+  .grid-cols-\[20px_1fr_60px_70px_70px_24px\] {
+    grid-template-columns: 20px 1fr 60px 70px 70px 24px;
+  }
+
   .grid-cols-\[20px_1fr_80px_80px_24px\] {
     grid-template-columns: 20px 1fr 80px 80px 24px;
   }

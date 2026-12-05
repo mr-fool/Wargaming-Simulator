@@ -1,6 +1,7 @@
 "use client";
 import { useStore } from "@/lib/store";
 import { api } from "@/lib/api";
+import { buildCurrentScenario } from "@/lib/scenarioBuilder";
 import type { Preset, VerifyResult } from "@/lib/types";
 import { useMemo, useState } from "react";
 import { CheckCircle2, XCircle, Plus, Trash2, Gauge, Rocket } from "lucide-react";
@@ -47,16 +48,11 @@ function SpaceObjectForm({
     setVerifying(true);
     setVerifyError(null);
     try {
-      const res = await api.verifyMission({
-        orbit: {
-          alt_km: orbit.alt_km ?? 800,
-          inc_deg: orbit.inc_deg,
-          raan_deg: orbit.raan_deg,
-          u_deg: orbit.u_deg,
-        },
-        sequence: obj.sequence,
-        dv_kms: obj.dv_kms,
-      });
+      // Send the whole scenario so Verify runs the same engine steps as Run,
+      // with every other object (rendezvous targets included) in place.
+      const scenario = buildCurrentScenario();
+      if (scenario.domain !== "space") throw new Error("Verify Mission needs a space scenario");
+      const res = await api.verifyMission({ scenario, object: obj.name });
       setVerifyResult(obj.id, res);
     } catch (e: unknown) {
       setVerifyError(e instanceof Error ? e.message : String(e));
@@ -97,6 +93,22 @@ function SpaceObjectForm({
 
         {/* Orbit */}
         <Group label="Orbit">
+          {orbit.alt_km === undefined ? (
+            <div className="space-y-1.5 text-[10px] text-[#7a8699]">
+              <div>
+                Defined in the scenario file as{" "}
+                {orbit.tle ? "a TLE" : orbit.intercept ? "an intercept of another object" : "orbital elements"}
+                ; it is sent to the engine unchanged.
+              </div>
+              <button
+                className="px-1.5 py-0.5 rounded border border-[#243049] text-[#d6dde8] hover:border-[#f5b73d]"
+                onClick={() => update(obj.id, { orbit: { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 } })}
+              >
+                Replace with a circular orbit
+              </button>
+            </div>
+          ) : (
+          <>
           <Field label="Altitude (km)">
             <input
               type="number"
@@ -111,7 +123,7 @@ function SpaceObjectForm({
             <input
               type="number"
               className="input-dark w-full"
-              value={orbit.inc_deg}
+              value={orbit.inc_deg ?? 0}
               onChange={(e) =>
                 update(obj.id, { orbit: { ...orbit, inc_deg: parseFloat(e.target.value) } })
               }
@@ -121,7 +133,7 @@ function SpaceObjectForm({
             <input
               type="number"
               className="input-dark w-full"
-              value={orbit.raan_deg}
+              value={orbit.raan_deg ?? 0}
               onChange={(e) =>
                 update(obj.id, { orbit: { ...orbit, raan_deg: parseFloat(e.target.value) } })
               }
@@ -131,12 +143,14 @@ function SpaceObjectForm({
             <input
               type="number"
               className="input-dark w-full"
-              value={orbit.u_deg}
+              value={orbit.u_deg ?? 0}
               onChange={(e) =>
                 update(obj.id, { orbit: { ...orbit, u_deg: parseFloat(e.target.value) } })
               }
             />
           </Field>
+          </>
+          )}
         </Group>
 
         {/* Capabilities */}
@@ -219,7 +233,12 @@ function MissionSequenceEditor({
   function addStep(kind: string) {
     const baseStep: Record<string, unknown> = { do: kind, at: (seq[seq.length - 1]?.at as number ?? 0) + 300 };
     if (kind === "hohmann") baseStep.alt_km = 850;
-    if (kind === "change_inclination") baseStep.inc_deg = orbitInc + 5;
+    if (kind === "tangent") baseStep.apsis_alt_km = 1200;
+    if (kind === "circularize") baseStep.when = "apoapsis";
+    if (kind === "change_inclination") {
+      baseStep.inc_deg = orbitInc + 5;
+      baseStep.when = "ascending_node";       // cheapest place for a plane change
+    }
     if (kind === "burn") baseStep.prograde_ms = 50;
     if (kind === "rendezvous") {
       baseStep.target = "";
@@ -228,7 +247,7 @@ function MissionSequenceEditor({
     }
     update(obj.id, { sequence: [...seq, baseStep] });
   }
-  const orbitInc = obj.orbit.inc_deg;
+  const orbitInc = obj.orbit.inc_deg ?? 0;
 
   function patchStep(i: number, patch: Record<string, unknown>) {
     const next = seq.map((s, j) => (i === j ? { ...s, ...patch } : s));
@@ -242,10 +261,11 @@ function MissionSequenceEditor({
     <Group label="Mission Sequence">
       <div className="space-y-1.5">
         {/* Header row like AFSIM Astrolabe */}
-        <div className="grid grid-cols-[20px_1fr_80px_80px_24px] gap-1 text-[10px] text-[#7a8699] uppercase">
+        <div className="grid grid-cols-[20px_1fr_60px_70px_70px_24px] gap-1 text-[10px] text-[#7a8699] uppercase">
           <span>#</span>
           <span>Event Type</span>
           <span>at (s)</span>
+          <span>then wait for</span>
           <span>Param</span>
           <span></span>
         </div>
@@ -255,7 +275,7 @@ function MissionSequenceEditor({
         {seq.map((s, i) => (
           <div
             key={i}
-            className="grid grid-cols-[20px_1fr_80px_80px_24px] gap-1 items-center text-[11px]"
+            className="grid grid-cols-[20px_1fr_60px_70px_70px_24px] gap-1 items-center text-[11px]"
           >
             <span className="text-[#7a8699]">{i + 1}</span>
             <select
@@ -277,6 +297,18 @@ function MissionSequenceEditor({
               value={s.at as number}
               onChange={(e) => patchStep(i, { at: parseFloat(e.target.value) })}
             />
+            <select
+              className="input-dark"
+              title="After 'at', wait until the satellite reaches this point on its orbit"
+              value={(s.when as string) ?? "now"}
+              onChange={(e) => patchStep(i, { when: e.target.value })}
+            >
+              <option value="now">—</option>
+              <option value="apoapsis">apoapsis</option>
+              <option value="periapsis">periapsis</option>
+              <option value="ascending_node">asc. node</option>
+              <option value="descending_node">desc. node</option>
+            </select>
             <ParamInput step={s} onChange={(p) => patchStep(i, p)} />
             <button
               onClick={() => removeStep(i)}
@@ -289,6 +321,7 @@ function MissionSequenceEditor({
       </div>
       <div className="flex flex-wrap gap-1 mt-2">
         <StepBtn label="Hohmann" onClick={() => addStep("hohmann")} />
+        <StepBtn label="Tangent" onClick={() => addStep("tangent")} />
         <StepBtn label="Circularize" onClick={() => addStep("circularize")} />
         <StepBtn label="Change Inclination" onClick={() => addStep("change_inclination")} />
         <StepBtn label="Prograde Burn" onClick={() => addStep("burn")} />
@@ -399,12 +432,12 @@ function VerifyResultView({ result }: { result: VerifyResult }) {
           <span>Δv (m/s)</span>
           <span>Status</span>
         </div>
-        {result.rows.map((r) => (
+        {result.rows.map((r, i) => (
           <div
-            key={r.step}
+            key={i}
             className="grid grid-cols-[24px_1fr_70px_70px_1fr] gap-1 px-2 py-1 text-[11px] font-mono"
           >
-            <span className="text-[#7a8699]">{r.step + 1}</span>
+            <span className="text-[#7a8699]">{r.step >= 0 ? r.step + 1 : "–"}</span>
             <span className="text-[#d6dde8] truncate">{r.label}</span>
             <span className="text-[#d6dde8]">{r.at.toFixed(0)}</span>
             <span className="text-[#f5b73d]">{r.dv_ms.toFixed(1)}</span>
@@ -417,6 +450,11 @@ function VerifyResultView({ result }: { result: VerifyResult }) {
       {result.initial_orbit && (
         <div className="text-[10px] text-[#7a8699] font-mono">
           Initial: {result.initial_orbit.perigee_alt_km.toFixed(0)} × {result.initial_orbit.apogee_alt_km.toFixed(0)} km, i={result.initial_orbit.inc_deg.toFixed(1)}°, T={result.initial_orbit.period_s.toFixed(0)}s
+        </div>
+      )}
+      {result.final_orbit && (
+        <div className="text-[10px] text-[#7a8699] font-mono">
+          Final: {result.final_orbit.perigee_alt_km.toFixed(0)} × {result.final_orbit.apogee_alt_km.toFixed(0)} km, i={result.final_orbit.inc_deg.toFixed(1)}°, T={result.final_orbit.period_s.toFixed(0)}s
         </div>
       )}
     </div>
@@ -569,7 +607,7 @@ function AirUnitForm({
               />
             </Field>
           )}
-          <Field label="Heading (deg)">
+          <Field label="Heading (deg, 0 = +x, CCW)">
             <input
               type="number"
               className="input-dark w-full"

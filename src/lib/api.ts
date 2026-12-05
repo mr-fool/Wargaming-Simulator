@@ -78,12 +78,7 @@ export const api = {
   getCatalogue: () => getJson<Catalogue>("/catalogue"),
   getPresets: () => getJson<Record<string, Preset>>("/presets"),
 
-  verifyMission: (body: {
-    orbit: Record<string, number>;
-    sequence: unknown[];
-    dv_kms?: number;
-    target_orbits?: Record<string, unknown>;
-  }) => postJson<VerifyResult>("/verify-mission", body),
+  verifyMission: (body: { scenario: Record<string, unknown>; object: string }) => postJson<VerifyResult>("/verify-mission", body),
 
   run: (body: { scenario: Record<string, unknown>; seed?: number }) =>
     postJson<RunResult>("/run", body),

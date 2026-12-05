@@ -16,6 +16,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "minisim_pkg"))
 
+import mission_ext  # noqa: F401  (teaches the space runtime every editor step)
+from mission_ext import normalize_scenario, orbit_dict, SpaceSim
 from minisim import scenario as scenario_mod
 from minisim import adaptors
 from minisim.space import load_space, report as space_report
@@ -24,18 +26,27 @@ from minisim.space import load_space, report as space_report
 def run_airground(scn: dict, seed):
     """Write scenario to a temp file, load it with the real minisim loader,
     attach a Replay observer, run, return the replay data."""
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+    # Write next to the bundled scenarios so relative "plugins" paths resolve.
+    scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
+    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
         json.dump(scn, f)
         path = f.name
     try:
         sim = scenario_mod.load(path, seed=seed, outputs=False)
-        # attach replay observer
+        # minisim's loader has no "heading" key; apply the editor's value
+        # (degrees, 0 = +x, counter-clockwise, as in sim.bearing).
+        for spec in scn.get("platforms", []):
+            if "heading" in spec and spec.get("name") in sim.platforms:
+                sim.platforms[spec["name"]].heading = float(spec["heading"])
+        # attach replay observer (Simulation.step calls on_start on the first step)
         rep = adaptors.Replay(every=5.0)
-        rep.on_start(sim)
         sim.observers.append(rep)
         sim.run()
-        for o in sim.observers:
-            o.on_end(sim)
+        if not sim._started:              # decided before the first step
+            sim._started = True
+            for o in sim.observers:
+                o.on_start(sim)
+        sim.finish()
         return {
             "domain": "air-ground",
             "replay": rep.data,
@@ -47,55 +58,67 @@ def run_airground(scn: dict, seed):
 
 
 def run_space(scn: dict, seed):
-    """Run a space scenario and serialize frames + objects for the 3D viewer."""
-    # Write the scenario into the scenarios dir so relative refs like
-    # "catalogue": "catalogue.json" resolve correctly.
+    """Run a space scenario and return everything the viewer needs, including
+    each object's orbit after every burn so manoeuvres replay correctly."""
+    scn = normalize_scenario(scn)
     scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=scn_dir, delete=False) as f:
+    # ".tmp" (not ".json") so a run in progress never shows up in /scenarios.
+    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
         json.dump(scn, f)
         path = f.name
     try:
         sim = load_space(path, seed=seed)
+        # Record every orbit change (mission burns, collision-avoidance burns)
+        # and when each object is lost, by watching the objects step by step.
+        segments, lost_at, last = {}, {}, {}
+
+        def watch():
+            for n, o in sim.objects.items():
+                if o.kind == "debris" or not o.orbit:
+                    continue
+                if last.get(n) is not o.orbit:
+                    last[n] = o.orbit
+                    segments.setdefault(n, []).append(orbit_dict(o.orbit))
+                if not o.alive and n not in lost_at:
+                    lost_at[n] = sim.time
+
+        native_step = sim.step
+
+        def step():
+            native_step()
+            watch()
+
+        watch()
+        sim.step = step
         sim.run()
-        # serialize objects, stations, frames
-        def orbit_dict(o):
-            return {
-                "a_km": o.a, "e": o.e,
-                "inc_deg": math.degrees(o.inc),
-                "raan_deg": math.degrees(o.raan),
-                "argp_deg": math.degrees(o.argp),
-                "m0_deg": math.degrees(o.m0),
-                "period_s": o.period,
-                "perigee_alt_km": o.perigee_alt,
-                "apogee_alt_km": o.apogee_alt,
-            }
+
         objects_out = []
         for o in sim.objects.values():
+            if not o.orbit or o.name not in segments:
+                continue
             objects_out.append({
                 "name": o.name, "side": o.side, "kind": o.kind,
                 "alive": o.alive, "signature": o.signature,
                 "dv_kms": o.dv, "avoid": o.avoid,
-                "orbit": orbit_dict(o.orbit) if o.orbit else None,
+                "orbit": segments.get(o.name, [orbit_dict(o.orbit)])[0],
+                "segments": segments.get(o.name, []),
+                "lost_at": lost_at.get(o.name),
                 "payload": o.payload,
                 "rpo_target": o.rpo_target,
             })
-        stations_out = []
-        for s in sim.stations.values():
-            stations_out.append({
-                "name": s.name, "side": s.side, "lat": s.lat, "lon": s.lon,
-                "sensors": [{"kind": x.kind, "range_km": x.range_km,
-                             "min_elev_deg": getattr(x, "min_elev_deg", 10),
-                             "sigma_km": getattr(x, "sigma_km", 0.1),
-                             "p_detect": getattr(x, "p_detect", 0.9)} for x in s.sensors],
-            })
-        # frames: list of {t, states: {name: [x,y,z, vx,vy,vz]}}
+        stations_out = [{
+            "name": st.name, "side": st.side, "lat": st.lat, "lon": st.lon,
+            "sensors": [{"kind": x.kind, "range_km": x.range_km,
+                         "min_elev_deg": getattr(x, "min_elev_deg", 10),
+                         "sigma_km": getattr(x, "sigma_km", 0.1),
+                         "p_detect": getattr(x, "p_detect", 0.9)} for x in st.sensors],
+        } for st in sim.stations.values()]
         frames = []
         for t, states in sim.history:
-            frame = {"t": round(t, 1), "states": {}}
-            for n, (r, v) in states.items():
-                frame["states"][n] = [round(r[0], 1), round(r[1], 1), round(r[2], 1),
-                                      round(v[0], 4), round(v[1], 4), round(v[2], 4)]
-            frames.append(frame)
+            frames.append({"t": round(t, 1), "states": {
+                n: [round(r[0], 1), round(r[1], 1), round(r[2], 1),
+                    round(v[0], 4), round(v[1], 4), round(v[2], 4)]
+                for n, (r, v) in states.items()}})
         return {
             "domain": "space",
             "name": sim.name,

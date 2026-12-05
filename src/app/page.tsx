@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { api } from "@/lib/api";
-import { useStore, uid, type AirUnitEntry, type SpaceObjectEntry, type SpaceStationEntry } from "@/lib/store";
-import { buildAirGroundScenario, buildSpaceScenario } from "@/lib/scenarioBuilder";
+import { useStore, uid, type AirUnitEntry, type SpaceObjectEntry, type SpaceOrbit, type SpaceStationEntry } from "@/lib/store";
+import { buildCurrentScenario } from "@/lib/scenarioBuilder";
 import type { ScenarioSummary, Preset, RunResult } from "@/lib/types";
 import { ProjectTree } from "@/components/ProjectTree";
 import { Editor } from "@/components/Editor";
@@ -74,21 +74,37 @@ export default function Home() {
         });
 
         if (isSpace) {
-          const objects = (data.objects as Record<string, unknown>[]).map((o) => ({
-            id: uid("obj"),
-            presetKey: "leo-sat",
-            name: (o.name as string) || (o.from_catalogue as string) || "Object",
-            side: (o.side as "blue" | "red") || "none",
-            orbit: (o.orbit as { alt_km?: number; inc_deg: number; raan_deg: number; u_deg: number }) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
-            dv_kms: o.dv_kms as number | undefined,
-            avoid: o.avoid as boolean | undefined,
-            payload: (o.payload as { type: string; min_elev_deg: number }) || null,
-            signature: o.signature as number | undefined,
-            sequence: ((o.sequence as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
-            sensors: ((o.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
-            from_catalogue: o.from_catalogue as string | undefined,
-            kind: o.kind as string | undefined,
-          })) as SpaceObjectEntry[];
+          // Catalogue objects only carry a name in the scenario file; look up
+          // the real entry so the editor shows the object's actual orbit.
+          const rawObjects = (data.objects as Record<string, unknown>[]) || [];
+          let catalogue: Record<string, Record<string, unknown>> = {};
+          if (rawObjects.some((o) => o.from_catalogue)) {
+            try {
+              const cat = await api.getCatalogue();
+              catalogue = Object.fromEntries(cat.objects.map((c) => [c.name, c as unknown as Record<string, unknown>]));
+            } catch {
+              /* fall back to the bare reference */
+            }
+          }
+          const objects = rawObjects.map((spec) => {
+            const o = spec.from_catalogue ? { ...(catalogue[spec.from_catalogue as string] ?? {}), ...spec } : spec;
+            return {
+              id: uid("obj"),
+              presetKey: "leo-sat",
+              name: (o.name as string) || (o.from_catalogue as string) || "Object",
+              side: (o.side as "blue" | "red") || "none",
+              orbit: (o.orbit as SpaceOrbit) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
+              dv_kms: o.dv_kms as number | undefined,
+              avoid: o.avoid as boolean | undefined,
+              payload: (o.payload as { type: string; min_elev_deg: number }) || null,
+              signature: o.signature as number | undefined,
+              sequence: ((o.sequence as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+              sensors: ((o.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+              from_catalogue: o.from_catalogue as string | undefined,
+              kind: o.kind as string | undefined,
+              spec: { ...spec },
+            };
+          }) as SpaceObjectEntry[];
           const stations = ((data.stations as Record<string, unknown>[]) || []).map((s) => ({
             id: uid("stn"),
             presetKey: "ground-radar-site",
@@ -97,9 +113,10 @@ export default function Home() {
             lat: s.lat as number,
             lon: s.lon as number,
             sensors: ((s.sensors as Record<string, unknown>[]) || []).map((x) => ({ ...x })),
+            spec: { ...s },
           })) as SpaceStationEntry[];
-          // Replace state — use direct set calls
           useStore.setState({
+            baseScenario: data,
             spaceObjects: objects,
             spaceStations: stations,
             airUnits: [],
@@ -110,22 +127,30 @@ export default function Home() {
           const platforms = (data.platforms as Record<string, unknown>[]) || [];
           const units: AirUnitEntry[] = platforms.map((p) => {
             const tplName = p.template as string;
-            const tpl = templates[tplName] || {};
+            // Fold the platform's own keys (behaviors, fuel, home, ...) into a
+            // private copy of its template: the loader applies platform keys
+            // on top of the template, so this is what the engine would use.
+            const { name, side, pos, template: _t, altitude, heading, waypoints, ...own } = p;
+            void _t;
+            const tpl: Record<string, unknown> = { ...(templates[tplName] || {}), ...own };
+            if (tpl.kind === undefined && tplName) tpl.kind = tplName;   // loader's default
             const presetKey = guessPresetKey(tpl, presets);
+            const xyz = (pos as number[]) || [0, 0];
             return {
               id: uid("u"),
               presetKey,
-              name: p.name as string,
-              side: (p.side as "blue" | "red") || "blue",
-              pos: [p.pos as number[]][0] as [number, number],
-              altitude_km: p.altitude as number | undefined,
-              heading_deg: (p.heading as number) ?? 90,
+              name: name as string,
+              side: (side as "blue" | "red") || "blue",
+              pos: [xyz[0], xyz[1]] as [number, number],
+              altitude_km: (altitude as number | undefined) ?? (xyz.length > 2 ? xyz[2] : undefined),
+              heading_deg: (heading as number) ?? 0,       // engine default
               speed_kms: tpl.max_speed as number | undefined,
-              waypoints: p.waypoints as [number, number][] | undefined,
+              waypoints: waypoints as number[][] | undefined,
               template: tpl,
             };
           });
           useStore.setState({
+            baseScenario: data,
             airUnits: units,
             spaceObjects: [],
             spaceStations: [],
@@ -174,14 +199,14 @@ export default function Home() {
             side: "blue",
             lat: p.defaults.lat ?? 35,
             lon: p.defaults.lon ?? -100,
-            sensors: ((p.template.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+            sensors: ((p.template.sensors as unknown as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
           };
           addSpaceStation(st);
           useStore.setState({ selectedId: st.id });
         }
       } else {
         // air-ground
-        const tpl = { ...p.template } as Record<string, unknown>;
+        const tpl = JSON.parse(JSON.stringify(p.template)) as Record<string, unknown>;
         const u: AirUnitEntry = {
           id: uid("u"),
           presetKey,
@@ -208,6 +233,7 @@ export default function Home() {
       setWorld({ width: 300, height: 200, end_time: kind === "space" ? 7200 : 3600, dt: kind === "space" ? 10 : 2 });
       setRunResult(null);
       useStore.setState({
+        baseScenario: null,
         airUnits: [],
         spaceObjects: [],
         spaceStations: [],
@@ -222,24 +248,7 @@ export default function Home() {
     setRunning(true);
     setRunError(null);
     try {
-      const scn =
-        domain === "space"
-          ? buildSpaceScenario({
-              name: scenarioName,
-              end_time: useStore.getState().end_time,
-              dt: useStore.getState().dt,
-              objects: spaceObjects,
-              stations: spaceStations,
-              targets: [],
-            })
-          : buildAirGroundScenario({
-              name: scenarioName,
-              width: useStore.getState().worldWidth,
-              height: useStore.getState().worldHeight,
-              end_time: useStore.getState().end_time,
-              dt: useStore.getState().dt,
-              units: airUnits,
-            });
+      const scn = buildCurrentScenario();
       const res = (await api.run({ scenario: scn, seed: 7 })) as RunResult;
       setRunResult(res);
     } catch (e: unknown) {

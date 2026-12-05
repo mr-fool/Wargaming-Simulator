@@ -476,13 +476,26 @@ function buildMesh(nx, ny) {
   }
   return { nx, ny, xs, ys, z, cells };
 }
+// A satellite that manoeuvres: one Orbit per segment, each valid from its epoch
+// (the burn time) until the next burn. Same Kepler model as minisim/space.py.
+class PiecewiseOrbit {
+  constructor(segs) {
+    this.segs = segs.map(o => new Orbit(o.a, o.e, o.inc, o.raan, o.argp, o.m0, o.epoch))
+      .sort((p, q) => p.epoch - q.epoch);
+    const far = this.segs.reduce((m, o) => (o.a * (1 + o.e) > m.a * (1 + m.e) ? o : m));
+    this.a = far.a; this.e = far.e;                       // used only to size the globe view
+  }
+  at(t) { let cur = this.segs[0]; for (const o of this.segs) if (o.epoch <= t + 1e-9) cur = o; return cur; }
+  state(t) { return this.at(t).state(t); }
+}
 function load(data, source) {
   if (!data || data.format !== "minisim-replay-1" || !Array.isArray(data.frames) || !data.frames.length)
     throw new Error("that file is not a minisim replay");
   R = data;
   R.step = R.frames.length > 1 ? R.frames[1].t - R.frames[0].t : 10;
   R.sats = (R.space ? R.space.satellites : []).map(s => ({ ...s,
-    orbitObj: new Orbit(s.orbit.a, s.orbit.e, s.orbit.inc, s.orbit.raan, s.orbit.argp, s.orbit.m0, s.orbit.epoch) }));
+    orbitObj: s.segments && s.segments.length > 1 ? new PiecewiseOrbit(s.segments)
+      : new Orbit(s.orbit.a, s.orbit.e, s.orbit.inc, s.orbit.raan, s.orbit.argp, s.orbit.m0, s.orbit.epoch) }));
   mesh = buildMesh(54, 36);
   T = 0; selected = null; globeView.set = false;
   main.dist = 1;
@@ -759,7 +772,8 @@ function drawGlobe(ctx, w, h, view, opt = {}) {
   }
   const seenNow = new Set(frameAt(T).s.map(x => x[0]));
   R.sats.forEach((sat, n) => {
-    const orb = sat.orbitObj, color = sideColor(sat.side);
+    if (sat.lost_at != null && T >= sat.lost_at) return;    // destroyed or re-entered
+    const orb = sat.orbitObj.at ? sat.orbitObj.at(T) : sat.orbitObj, color = sideColor(sat.side);
     if (!opt.tether) {
       ctx.strokeStyle = color; ctx.lineWidth = 1.1;
       let prev = null;

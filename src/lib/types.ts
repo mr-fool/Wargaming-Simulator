@@ -141,6 +141,7 @@ export interface OrbitDict {
   argp_deg: number;
   m_deg?: number;
   m0_deg?: number;
+  epoch_s?: number;
   period_s: number;
   perigee_alt_km: number;
   apogee_alt_km: number;
@@ -155,6 +156,7 @@ export interface VerifyResult {
   rows: VerifyRow[];
   event_types: string[];
   initial_orbit: OrbitDict;
+  final_orbit?: OrbitDict;
 }
 
 // Run result types ----------------------------------------------------------
@@ -198,6 +200,8 @@ export interface SpaceObjectOut {
   dv_kms: number;
   avoid: boolean;
   orbit: OrbitDict | null;
+  segments?: OrbitDict[];      // orbit at the start, then after every burn
+  lost_at?: number | null;     // when the object was destroyed / re-entered
   payload: { type?: string; min_elev_deg?: number } | null;
   rpo_target: string | null;
 }

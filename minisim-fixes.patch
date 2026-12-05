@@ -1,0 +1,1400 @@
+diff --git a/mini-services/minisim-api/index.ts b/mini-services/minisim-api/index.ts
+index 6504122..221c5c6 100644
+--- a/mini-services/minisim-api/index.ts
++++ b/mini-services/minisim-api/index.ts
+@@ -6,7 +6,7 @@
+  *   GET  /scenarios/:name                full scenario JSON
+  *   GET  /catalogue                      notional satellite catalogue
+  *   GET  /presets                         unit-template presets (MiG-29, Geran-4, ...)
+- *   POST /verify-mission                 verify an orbital mission sequence
++ *   POST /verify-mission                 { scenario, object } -> verify one object's mission
+  *   POST /run                            run a scenario (space or air-ground) and return replay data
+  *   GET  /health
+  *
+@@ -14,7 +14,7 @@
+  * ?XTransformPort=3031 on every request.
+  */
+ import { spawn, spawnSync } from "node:child_process";
+-import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
++import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
+ import { join, dirname, resolve } from "node:path";
+ import { fileURLToPath } from "node:url";
+ import { createServer } from "node:http";
+@@ -246,9 +246,10 @@ function readBody(req): Promise<any> {
+ const PYTHON_BIN = process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3");
+ 
+ function runPython(scriptPath: string, payload: any): { ok: boolean; stdout: string; stderr: string } {
+-  const tmp = join(RUN_DIR, `payload_${Date.now()}.json`);
++  const tmp = join(RUN_DIR, `payload_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
+   writeFileSync(tmp, JSON.stringify(payload));
+   const r = spawnSync(PYTHON_BIN, [scriptPath, tmp], { encoding: "utf8", timeout: 60000 });
++  try { unlinkSync(tmp); } catch { /* already gone */ }
+   return { ok: r.status === 0, stdout: r.stdout || "", stderr: r.stderr || "" };
+ }
+ 
+diff --git a/mini-services/minisim-api/mission_ext.py b/mini-services/minisim-api/mission_ext.py
+new file mode 100644
+index 0000000..dd448b1
+--- /dev/null
++++ b/mini-services/minisim-api/mission_ext.py
+@@ -0,0 +1,111 @@
++"""Mission-step support shared by run_scenario.py and verify_mission.py.
++
++The editor writes every satellite's steps into the time-tagged "sequence"
++list ({"do": ..., "at": seconds, ...}). minisim's runtime only executes
++hohmann / burn / rendezvous there; tangent, circularize and
++change_inclination exist only in the separate condition-based planner
++(plan_mission). This module teaches the runtime the missing steps, reusing
++plan_mission's own maths, so that:
++
++  * every step the editor offers actually runs, and
++  * Verify Mission and Run go through exactly the same code.
++
++It patches SpaceSim at import time instead of editing the bundled package.
++"""
++import math
++import os
++import sys
++
++HERE = os.path.dirname(os.path.abspath(__file__))
++sys.path.insert(0, os.path.join(HERE, "minisim_pkg"))
++
++from minisim import space as _space  # noqa: E402
++from minisim.space import SpaceSim, plan_mission, time_to, WHEN  # noqa: E402
++
++_NATIVE_EXECUTE = SpaceSim._execute
++_PLANNED = ("tangent", "circularize", "change_inclination")
++
++
++def normalize_step(step):
++    """Fill defaults and convert editor units to engine units."""
++    s = dict(step)
++    do = s.get("do", "")
++    s.setdefault("at", 0.0)
++    s["at"] = float(s["at"] or 0.0)
++    when = s.get("when", "now")
++    s["when"] = when if when in WHEN else "now"
++    if do == "burn" and "prograde_ms" in s and "prograde" not in s:
++        s["prograde"] = float(s["prograde_ms"]) / 1000.0      # m/s -> km/s
++    if do == "tangent":
++        s["apsis_alt_km"] = float(s.get("apsis_alt_km", s.get("alt_km", 1000)))
++    if do == "hohmann":
++        s["alt_km"] = float(s.get("alt_km", 1000))
++    if do == "change_inclination":
++        s["inc_deg"] = float(s.get("inc_deg", 0))
++    if do == "rendezvous":
++        s["tof_s"] = float(s.get("tof_s", 3000))
++        s["standoff_km"] = float(s.get("standoff_km", 20))
++    return s
++
++
++def normalize_scenario(scn):
++    """Normalize every object's sequence in a scenario dict (in place copy)."""
++    out = dict(scn)
++    objs = []
++    for o in scn.get("objects", []):
++        o = dict(o)
++        if o.get("sequence"):
++            o["sequence"] = [dict(normalize_step(s), _step=i)
++                             for i, s in enumerate(o["sequence"])]
++        objs.append(o)
++    out["objects"] = objs
++    return out
++
++
++def _execute(self, obj, item):
++    do = item.get("do")
++    step_id = item.get("_step")
++    self._cur_step = (obj.name, step_id)
++    when = item.get("when", "now")
++
++    # Wait for an orbital point ("apoapsis", "ascending_node", ...) first.
++    if when != "now" and do != "sequence":
++        wait = time_to(obj.orbit, item["at"], when)
++        obj.sequence.append(dict(item, at=item["at"] + wait, when="now"))
++        return
++
++    if do == "sequence":                       # marker only
++        return
++    if do in _PLANNED:
++        step = {k: v for k, v in item.items() if k not in ("at", "when", "_step")}
++        rows = plan_mission(obj.orbit, [dict(step, when="now")], t0=item["at"])
++        if rows:
++            self._burn(obj, item["at"], tuple(rows[0]["dv"]), rows[0]["label"])
++        return
++
++    before = len(obj.sequence)
++    _NATIVE_EXECUTE(self, obj, item)
++    # Follow-up burns the engine schedules (Hohmann circularise, rendezvous
++    # match) belong to the same editor step.
++    for follow in obj.sequence[before:]:
++        follow.setdefault("_step", step_id)
++
++
++SpaceSim._execute = _execute
++
++
++def orbit_dict(o):
++    return {
++        "a_km": o.a, "e": o.e,
++        "inc_deg": math.degrees(o.inc),
++        "raan_deg": math.degrees(o.raan),
++        "argp_deg": math.degrees(o.argp),
++        "m0_deg": math.degrees(o.m0),
++        "epoch_s": o.epoch,
++        "period_s": o.period,
++        "perigee_alt_km": o.perigee_alt,
++        "apogee_alt_km": o.apogee_alt,
++    }
++
++
++__all__ = ["normalize_step", "normalize_scenario", "orbit_dict", "SpaceSim", "_space"]
+diff --git a/mini-services/minisim-api/run_scenario.py b/mini-services/minisim-api/run_scenario.py
+index 1c7d14f..582e224 100644
+--- a/mini-services/minisim-api/run_scenario.py
++++ b/mini-services/minisim-api/run_scenario.py
+@@ -16,6 +16,8 @@ import tempfile
+ HERE = os.path.dirname(os.path.abspath(__file__))
+ sys.path.insert(0, os.path.join(HERE, "minisim_pkg"))
+ 
++import mission_ext  # noqa: F401  (teaches the space runtime every editor step)
++from mission_ext import normalize_scenario, orbit_dict, SpaceSim
+ from minisim import scenario as scenario_mod
+ from minisim import adaptors
+ from minisim.space import load_space, report as space_report
+@@ -24,18 +26,27 @@ from minisim.space import load_space, report as space_report
+ def run_airground(scn: dict, seed):
+     """Write scenario to a temp file, load it with the real minisim loader,
+     attach a Replay observer, run, return the replay data."""
+-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
++    # Write next to the bundled scenarios so relative "plugins" paths resolve.
++    scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
++    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
+         json.dump(scn, f)
+         path = f.name
+     try:
+         sim = scenario_mod.load(path, seed=seed, outputs=False)
+-        # attach replay observer
++        # minisim's loader has no "heading" key; apply the editor's value
++        # (degrees, 0 = +x, counter-clockwise, as in sim.bearing).
++        for spec in scn.get("platforms", []):
++            if "heading" in spec and spec.get("name") in sim.platforms:
++                sim.platforms[spec["name"]].heading = float(spec["heading"])
++        # attach replay observer (Simulation.step calls on_start on the first step)
+         rep = adaptors.Replay(every=5.0)
+-        rep.on_start(sim)
+         sim.observers.append(rep)
+         sim.run()
+-        for o in sim.observers:
+-            o.on_end(sim)
++        if not sim._started:              # decided before the first step
++            sim._started = True
++            for o in sim.observers:
++                o.on_start(sim)
++        sim.finish()
+         return {
+             "domain": "air-ground",
+             "replay": rep.data,
+@@ -47,55 +58,67 @@ def run_airground(scn: dict, seed):
+ 
+ 
+ def run_space(scn: dict, seed):
+-    """Run a space scenario and serialize frames + objects for the 3D viewer."""
+-    # Write the scenario into the scenarios dir so relative refs like
+-    # "catalogue": "catalogue.json" resolve correctly.
++    """Run a space scenario and return everything the viewer needs, including
++    each object's orbit after every burn so manoeuvres replay correctly."""
++    scn = normalize_scenario(scn)
+     scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
+-    with tempfile.NamedTemporaryFile("w", suffix=".json", dir=scn_dir, delete=False) as f:
++    # ".tmp" (not ".json") so a run in progress never shows up in /scenarios.
++    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
+         json.dump(scn, f)
+         path = f.name
+     try:
+         sim = load_space(path, seed=seed)
++        # Record every orbit change (mission burns, collision-avoidance burns)
++        # and when each object is lost, by watching the objects step by step.
++        segments, lost_at, last = {}, {}, {}
++
++        def watch():
++            for n, o in sim.objects.items():
++                if o.kind == "debris" or not o.orbit:
++                    continue
++                if last.get(n) is not o.orbit:
++                    last[n] = o.orbit
++                    segments.setdefault(n, []).append(orbit_dict(o.orbit))
++                if not o.alive and n not in lost_at:
++                    lost_at[n] = sim.time
++
++        native_step = sim.step
++
++        def step():
++            native_step()
++            watch()
++
++        watch()
++        sim.step = step
+         sim.run()
+-        # serialize objects, stations, frames
+-        def orbit_dict(o):
+-            return {
+-                "a_km": o.a, "e": o.e,
+-                "inc_deg": math.degrees(o.inc),
+-                "raan_deg": math.degrees(o.raan),
+-                "argp_deg": math.degrees(o.argp),
+-                "m0_deg": math.degrees(o.m0),
+-                "period_s": o.period,
+-                "perigee_alt_km": o.perigee_alt,
+-                "apogee_alt_km": o.apogee_alt,
+-            }
++
+         objects_out = []
+         for o in sim.objects.values():
++            if not o.orbit or o.name not in segments:
++                continue
+             objects_out.append({
+                 "name": o.name, "side": o.side, "kind": o.kind,
+                 "alive": o.alive, "signature": o.signature,
+                 "dv_kms": o.dv, "avoid": o.avoid,
+-                "orbit": orbit_dict(o.orbit) if o.orbit else None,
++                "orbit": segments.get(o.name, [orbit_dict(o.orbit)])[0],
++                "segments": segments.get(o.name, []),
++                "lost_at": lost_at.get(o.name),
+                 "payload": o.payload,
+                 "rpo_target": o.rpo_target,
+             })
+-        stations_out = []
+-        for s in sim.stations.values():
+-            stations_out.append({
+-                "name": s.name, "side": s.side, "lat": s.lat, "lon": s.lon,
+-                "sensors": [{"kind": x.kind, "range_km": x.range_km,
+-                             "min_elev_deg": getattr(x, "min_elev_deg", 10),
+-                             "sigma_km": getattr(x, "sigma_km", 0.1),
+-                             "p_detect": getattr(x, "p_detect", 0.9)} for x in s.sensors],
+-            })
+-        # frames: list of {t, states: {name: [x,y,z, vx,vy,vz]}}
++        stations_out = [{
++            "name": st.name, "side": st.side, "lat": st.lat, "lon": st.lon,
++            "sensors": [{"kind": x.kind, "range_km": x.range_km,
++                         "min_elev_deg": getattr(x, "min_elev_deg", 10),
++                         "sigma_km": getattr(x, "sigma_km", 0.1),
++                         "p_detect": getattr(x, "p_detect", 0.9)} for x in st.sensors],
++        } for st in sim.stations.values()]
+         frames = []
+         for t, states in sim.history:
+-            frame = {"t": round(t, 1), "states": {}}
+-            for n, (r, v) in states.items():
+-                frame["states"][n] = [round(r[0], 1), round(r[1], 1), round(r[2], 1),
+-                                      round(v[0], 4), round(v[1], 4), round(v[2], 4)]
+-            frames.append(frame)
++            frames.append({"t": round(t, 1), "states": {
++                n: [round(r[0], 1), round(r[1], 1), round(r[2], 1),
++                    round(v[0], 4), round(v[1], 4), round(v[2], 4)]
++                for n, (r, v) in states.items()}})
+         return {
+             "domain": "space",
+             "name": sim.name,
+diff --git a/mini-services/minisim-api/verify_mission.py b/mini-services/minisim-api/verify_mission.py
+index 8240493..b4d55c9 100644
+--- a/mini-services/minisim-api/verify_mission.py
++++ b/mini-services/minisim-api/verify_mission.py
+@@ -1,131 +1,139 @@
+-"""Verify an orbital mission sequence and return PASS/FAIL + Delta-V breakdown.
+-
+-Reads a JSON payload from argv[1]:
+-  {
+-    "orbit": { "alt_km": 300, "inc_deg": 60, ... }   # or full elements
+-    "sequence": [ { "do": "hohmann", "at": 300, "alt_km": 850 }, ... ],
+-    "dv_kms": 0.5                                     # fuel budget
+-  }
+-Writes one JSON object to stdout:
+-  {
+-    "ok": true/false,
+-    "total_dv_kms": 0.123,
+-    "rows": [ { "step": 0, "at": 0, "label": "...", "dv_kms": 0.001,
+-                "ok": true, "why": "", "orbit_after": {...} }, ... ],
+-    "event_types": [ "SEQUENCE", "Hohmann", "Circularize", ... ]
+-  }
++"""Verify one satellite's mission sequence: PASS/FAIL + Delta-V breakdown.
++
++Verify executes the steps with the same engine code that Run uses
++(mission_ext + minisim's SpaceSim), so the two can never disagree about what
++a step does. Every object's sequence is executed in time order, which means a
++rendezvous aims at where the target really is after its own manoeuvres.
++Sensing, conjunction screening and collision-avoidance burns are skipped:
++Verify checks the plan, Run plays out the whole scenario.
++
++Reads a JSON payload from argv[1], either
++  { "scenario": <space scenario dict>, "object": "Inspector" }        (preferred)
++or the older single-object form
++  { "orbit": {...}, "sequence": [...], "dv_kms": 0.5,
++    "target_orbits": { "Sentinel": {...orbit spec...} } }
++Writes one JSON object to stdout (see the "out" dict at the bottom).
+ """
+ import json
+ import math
+-import sys
+ import os
++import sys
++import tempfile
+ 
+-# Import minisim from the bundled package
+ HERE = os.path.dirname(os.path.abspath(__file__))
+-sys.path.insert(0, os.path.join(HERE, "minisim_pkg"))
++sys.path.insert(0, HERE)
+ 
+-from minisim.space import Orbit, plan_mission, ATMOSPHERE_KM, RE
++from mission_ext import normalize_scenario, orbit_dict  # noqa: E402
++from minisim.space import load_space, ATMOSPHERE_KM  # noqa: E402
+ 
+ 
+-def orbit_to_dict(o: Orbit) -> dict:
+-    return {
+-        "a_km": o.a, "e": o.e,
+-        "inc_deg": math.degrees(o.inc),
+-        "raan_deg": math.degrees(o.raan),
+-        "argp_deg": math.degrees(o.argp),
+-        "m_deg": math.degrees(o.m0),
+-        "period_s": o.period,
+-        "perigee_alt_km": o.perigee_alt,
+-        "apogee_alt_km": o.apogee_alt,
+-    }
++def legacy_scenario(payload):
++    objects = [{"name": "_verify", "side": "blue", "orbit": payload["orbit"],
++                "dv_kms": payload.get("dv_kms") if payload.get("dv_kms") is not None else 1e9,
++                "sequence": payload.get("sequence", [])}]
++    for name, spec in (payload.get("target_orbits") or {}).items():
++        objects.append({"name": name, "side": "none", "orbit": spec})
++    return {"domain": "space", "name": "verify", "dt": 10,
++            "end_time": payload.get("end_time", 1e9), "objects": objects}, "_verify"
+ 
+ 
+-def event_label(step: dict) -> str:
+-    do = step.get("do", "")
+-    mapping = {
+-        "tangent": "TANGENT",
+-        "circularize": "CIRCULARIZE",
+-        "change_inclination": "CHANGE_INCLINATION",
+-        "burn": "BURN",
+-        "rendezvous": "RENDEZVOUS",
+-        "hohmann": "HOHMANN",
+-    }
+-    return mapping.get(do, do.upper())
+-
+-
+-def normalize_sequence(seq: list) -> list:
+-    """Convert user-friendly step names to minisim's step dicts.
+-    User can write { "do": "hohmann", "alt_km": 850 } — we translate to
+-    a tangent/circularize pair, the way plan_mission expects.
+-    """
+-    out = []
+-    for s in seq:
+-        do = s.get("do", "")
+-        if do == "hohmann":
+-            alt = float(s.get("alt_km", 1000))
+-            out.append({"do": "tangent", "apsis_alt_km": alt,
+-                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+-            out.append({"do": "circularize",
+-                        "when": "apoapsis" if alt > 0 else "periapsis",
+-                        "at": s.get("at", 0)})
+-        elif do == "sequence":
+-            continue
+-        elif do == "tangent":
+-            out.append({"do": "tangent",
+-                        "apsis_alt_km": float(s.get("apsis_alt_km", s.get("alt_km", 1000))),
+-                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+-        elif do == "circularize":
+-            out.append({"do": "circularize",
+-                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+-        elif do == "change_inclination":
+-            out.append({"do": "change_inclination",
+-                        "inc_deg": float(s.get("inc_deg", 0)),
+-                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+-        elif do == "burn":
+-            out.append({"do": "burn",
+-                        "prograde_ms": float(s.get("prograde_ms", 0)),
+-                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+-        elif do == "rendezvous":
+-            out.append({"do": "rendezvous",
+-                        "target": s.get("target", ""),
+-                        "tof_s": float(s.get("tof_s", 3000)),
+-                        "standoff_km": float(s.get("standoff_km", 20)),
+-                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+-        else:
+-            out.append(s)
+-    return out
++def label_for(item):
++    do = item.get("do", "")
++    return {"hohmann": "HOHMANN", "tangent": "TANGENT", "circularize": "CIRCULARIZE",
++            "change_inclination": "CHANGE_INCLINATION", "burn": "BURN",
++            "rendezvous": "RENDEZVOUS", "sequence": "SEQUENCE"}.get(do, do.upper())
+ 
+ 
+ def main():
+     with open(sys.argv[1]) as f:
+         payload = json.load(f)
+-
+-    orbit = Orbit.from_spec(payload["orbit"])
+-    seq = normalize_sequence(payload.get("sequence", []))
+-    budget = payload.get("dv_kms")
+-
+-    # Build a target map for any rendezvous steps
+-    targets = {}
+-    for s in seq:
+-        if s.get("do") == "rendezvous":
+-            tname = s.get("target")
+-            # caller may pass target_orbits: {name: spec}
+-            spec = payload.get("target_orbits", {}).get(tname)
+-            if spec:
+-                targets[tname] = Orbit.from_spec(spec)
+-
+-    rows_raw = plan_mission(orbit, seq, t0=0.0, budget_kms=budget, targets=targets)
+-
+-    event_types = ["SEQUENCE"] + [event_label(s) for s in seq]
+-    rows_out = []
+-    total_dv = 0.0
+-    overall_ok = True
+-    for r in rows_raw:
+-        total_dv += r["dv_kms"]
+-        if not r["ok"]:
+-            overall_ok = False
+-        rows_out.append({
+-            "step": r["step"],
++    if "scenario" in payload:
++        scn, name = payload["scenario"], payload["object"]
++    else:
++        scn, name = legacy_scenario(payload)
++    scn = normalize_scenario(dict(scn, domain="space"))
++    steps = next((o.get("sequence", []) for o in scn["objects"] if o.get("name") == name), [])
++
++    scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
++    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
++        json.dump(scn, f)
++        path = f.name
++    try:
++        sim = load_space(path, seed=0)
++    finally:
++        os.unlink(path)
++    if name not in sim.objects:
++        raise SystemExit(f"object {name!r} is not in the scenario")
++    obj = sim.objects[name]
++    budget = obj.dv
++    initial = obj.orbit
++    rows = []
++
++    native_burn, native_execute = sim._burn, sim._execute
++
++    def burn(o, at, dv, label):
++        n = len(sim.events)
++        ok = native_burn(o, at, dv, label)
++        if o is obj:
++            new_events = sim.events[n:]
++            why = ""
++            if not ok:
++                why = next((t.split(": ", 1)[-1] if ": " in t else t.replace(o.name + " ", "", 1)
++                            for _, k, t in new_events if k == "ABORT"), "burn failed")
++            elif any(k == "DECAY" for _, k, _ in new_events):
++                ok, why = False, "dips into the atmosphere"
++            r, _ = o.orbit.state(at)
++            rows.append({"step": sim._cur_step[1] if sim._cur_step else None,
++                         "at": at, "label": label, "dv_kms": math.sqrt(sum(c * c for c in dv)),
++                         "ok": bool(ok), "why": why, "pos": r,
++                         "orbit": o.orbit if ok else None})
++        return ok
++
++    def execute(o, item):
++        n_rows, n_ev = len(rows), len(sim.events)
++        native_execute(o, item)
++        if o is obj and len(rows) == n_rows:
++            aborts = [t for _, k, t in sim.events[n_ev:] if k == "ABORT"]
++            if aborts:
++                rows.append({"step": item.get("_step"), "at": item["at"],
++                             "label": f"{label_for(item).lower()} {item.get('target', '')}".strip(),
++                             "dv_kms": 0.0, "ok": False,
++                             "why": aborts[0].split(": ", 1)[-1], "pos": o.orbit.state(item["at"])[0],
++                             "orbit": None})
++
++    sim._burn, sim._execute = burn, execute
++    sim._cur_step = None
++
++    # Execute every object's sequence in time order (no sensing / screening).
++    end = sim.end_time
++    for _ in range(10000):
++        pending = [min(i["at"] for i in o.sequence) for o in sim.alive() if o.sequence]
++        if not pending:
++            break
++        t = min(pending)
++        if t > end:
++            break
++        sim.time = t
++        sim._run_sequences()
++
++    for item in (obj.sequence if obj.alive else []):
++        rows.append({"step": item.get("_step"), "at": item["at"], "label": label_for(item).lower(),
++                     "dv_kms": 0.0, "ok": False,
++                     "why": f"not reached before the scenario ends at {end:g} s",
++                     "pos": obj.orbit.state(min(item["at"], end))[0], "orbit": None})
++    rows.sort(key=lambda r: r["at"])
++
++    total = sum(r["dv_kms"] for r in rows if r["ok"])
++    ok = all(r["ok"] for r in rows) and obj.alive and obj.orbit.perigee_alt >= ATMOSPHERE_KM
++    budget_out = None if budget >= 1e8 else budget
++    out = {
++        "ok": ok,
++        "total_dv_kms": round(total, 4),
++        "total_dv_ms": round(total * 1000, 2),
++        "budget_kms": budget_out,
++        "within_budget": budget_out is None or total <= budget_out + 1e-9,
++        "rows": [{
++            "step": r["step"] if r["step"] is not None else -1,
+             "at": round(r["at"], 1),
+             "label": r["label"],
+             "dv_kms": round(r["dv_kms"], 4),
+@@ -133,18 +141,11 @@ def main():
+             "ok": r["ok"],
+             "why": r["why"],
+             "pos_km": [round(c, 1) for c in r["pos"]],
+-            "orbit_after": orbit_to_dict(r["orbit"]) if r["orbit"] else None,
+-        })
+-
+-    out = {
+-        "ok": overall_ok,
+-        "total_dv_kms": round(total_dv, 4),
+-        "total_dv_ms": round(total_dv * 1000, 2),
+-        "budget_kms": budget,
+-        "within_budget": budget is None or total_dv <= budget + 1e-9,
+-        "rows": rows_out,
+-        "event_types": event_types,
+-        "initial_orbit": orbit_to_dict(orbit),
++            "orbit_after": orbit_dict(r["orbit"]) if r["orbit"] else None,
++        } for r in rows],
++        "event_types": ["SEQUENCE"] + [label_for(s) for s in steps],
++        "initial_orbit": orbit_dict(initial),
++        "final_orbit": orbit_dict(obj.orbit),
+     }
+     print(json.dumps(out))
+ 
+diff --git a/public/viewer.html b/public/viewer.html
+index 4d01773..9c1da48 100644
+--- a/public/viewer.html
++++ b/public/viewer.html
+@@ -476,13 +476,26 @@ function buildMesh(nx, ny) {
+   }
+   return { nx, ny, xs, ys, z, cells };
+ }
++// A satellite that manoeuvres: one Orbit per segment, each valid from its epoch
++// (the burn time) until the next burn. Same Kepler model as minisim/space.py.
++class PiecewiseOrbit {
++  constructor(segs) {
++    this.segs = segs.map(o => new Orbit(o.a, o.e, o.inc, o.raan, o.argp, o.m0, o.epoch))
++      .sort((p, q) => p.epoch - q.epoch);
++    const far = this.segs.reduce((m, o) => (o.a * (1 + o.e) > m.a * (1 + m.e) ? o : m));
++    this.a = far.a; this.e = far.e;                       // used only to size the globe view
++  }
++  at(t) { let cur = this.segs[0]; for (const o of this.segs) if (o.epoch <= t + 1e-9) cur = o; return cur; }
++  state(t) { return this.at(t).state(t); }
++}
+ function load(data, source) {
+   if (!data || data.format !== "minisim-replay-1" || !Array.isArray(data.frames) || !data.frames.length)
+     throw new Error("that file is not a minisim replay");
+   R = data;
+   R.step = R.frames.length > 1 ? R.frames[1].t - R.frames[0].t : 10;
+   R.sats = (R.space ? R.space.satellites : []).map(s => ({ ...s,
+-    orbitObj: new Orbit(s.orbit.a, s.orbit.e, s.orbit.inc, s.orbit.raan, s.orbit.argp, s.orbit.m0, s.orbit.epoch) }));
++    orbitObj: s.segments && s.segments.length > 1 ? new PiecewiseOrbit(s.segments)
++      : new Orbit(s.orbit.a, s.orbit.e, s.orbit.inc, s.orbit.raan, s.orbit.argp, s.orbit.m0, s.orbit.epoch) }));
+   mesh = buildMesh(54, 36);
+   T = 0; selected = null; globeView.set = false;
+   main.dist = 1;
+@@ -759,7 +772,8 @@ function drawGlobe(ctx, w, h, view, opt = {}) {
+   }
+   const seenNow = new Set(frameAt(T).s.map(x => x[0]));
+   R.sats.forEach((sat, n) => {
+-    const orb = sat.orbitObj, color = sideColor(sat.side);
++    if (sat.lost_at != null && T >= sat.lost_at) return;    // destroyed or re-entered
++    const orb = sat.orbitObj.at ? sat.orbitObj.at(T) : sat.orbitObj, color = sideColor(sat.side);
+     if (!opt.tether) {
+       ctx.strokeStyle = color; ctx.lineWidth = 1.1;
+       let prev = null;
+diff --git a/src/app/page.tsx b/src/app/page.tsx
+index a16ee5b..4f00ad1 100644
+--- a/src/app/page.tsx
++++ b/src/app/page.tsx
+@@ -1,8 +1,8 @@
+ "use client";
+ import { useEffect, useState, useCallback, useMemo } from "react";
+ import { api } from "@/lib/api";
+-import { useStore, uid, type AirUnitEntry, type SpaceObjectEntry, type SpaceStationEntry } from "@/lib/store";
+-import { buildAirGroundScenario, buildSpaceScenario } from "@/lib/scenarioBuilder";
++import { useStore, uid, type AirUnitEntry, type SpaceObjectEntry, type SpaceOrbit, type SpaceStationEntry } from "@/lib/store";
++import { buildCurrentScenario } from "@/lib/scenarioBuilder";
+ import type { ScenarioSummary, Preset, RunResult } from "@/lib/types";
+ import { ProjectTree } from "@/components/ProjectTree";
+ import { Editor } from "@/components/Editor";
+@@ -74,21 +74,37 @@ export default function Home() {
+         });
+ 
+         if (isSpace) {
+-          const objects = (data.objects as Record<string, unknown>[]).map((o) => ({
+-            id: uid("obj"),
+-            presetKey: "leo-sat",
+-            name: (o.name as string) || (o.from_catalogue as string) || "Object",
+-            side: (o.side as "blue" | "red") || "none",
+-            orbit: (o.orbit as { alt_km?: number; inc_deg: number; raan_deg: number; u_deg: number }) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
+-            dv_kms: o.dv_kms as number | undefined,
+-            avoid: o.avoid as boolean | undefined,
+-            payload: (o.payload as { type: string; min_elev_deg: number }) || null,
+-            signature: o.signature as number | undefined,
+-            sequence: ((o.sequence as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+-            sensors: ((o.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+-            from_catalogue: o.from_catalogue as string | undefined,
+-            kind: o.kind as string | undefined,
+-          })) as SpaceObjectEntry[];
++          // Catalogue objects only carry a name in the scenario file; look up
++          // the real entry so the editor shows the object's actual orbit.
++          const rawObjects = (data.objects as Record<string, unknown>[]) || [];
++          let catalogue: Record<string, Record<string, unknown>> = {};
++          if (rawObjects.some((o) => o.from_catalogue)) {
++            try {
++              const cat = await api.getCatalogue();
++              catalogue = Object.fromEntries(cat.objects.map((c) => [c.name, c as unknown as Record<string, unknown>]));
++            } catch {
++              /* fall back to the bare reference */
++            }
++          }
++          const objects = rawObjects.map((spec) => {
++            const o = spec.from_catalogue ? { ...(catalogue[spec.from_catalogue as string] ?? {}), ...spec } : spec;
++            return {
++              id: uid("obj"),
++              presetKey: "leo-sat",
++              name: (o.name as string) || (o.from_catalogue as string) || "Object",
++              side: (o.side as "blue" | "red") || "none",
++              orbit: (o.orbit as SpaceOrbit) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
++              dv_kms: o.dv_kms as number | undefined,
++              avoid: o.avoid as boolean | undefined,
++              payload: (o.payload as { type: string; min_elev_deg: number }) || null,
++              signature: o.signature as number | undefined,
++              sequence: ((o.sequence as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
++              sensors: ((o.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
++              from_catalogue: o.from_catalogue as string | undefined,
++              kind: o.kind as string | undefined,
++              spec: { ...spec },
++            };
++          }) as SpaceObjectEntry[];
+           const stations = ((data.stations as Record<string, unknown>[]) || []).map((s) => ({
+             id: uid("stn"),
+             presetKey: "ground-radar-site",
+@@ -97,9 +113,10 @@ export default function Home() {
+             lat: s.lat as number,
+             lon: s.lon as number,
+             sensors: ((s.sensors as Record<string, unknown>[]) || []).map((x) => ({ ...x })),
++            spec: { ...s },
+           })) as SpaceStationEntry[];
+-          // Replace state — use direct set calls
+           useStore.setState({
++            baseScenario: data,
+             spaceObjects: objects,
+             spaceStations: stations,
+             airUnits: [],
+@@ -110,22 +127,30 @@ export default function Home() {
+           const platforms = (data.platforms as Record<string, unknown>[]) || [];
+           const units: AirUnitEntry[] = platforms.map((p) => {
+             const tplName = p.template as string;
+-            const tpl = templates[tplName] || {};
++            // Fold the platform's own keys (behaviors, fuel, home, ...) into a
++            // private copy of its template: the loader applies platform keys
++            // on top of the template, so this is what the engine would use.
++            const { name, side, pos, template: _t, altitude, heading, waypoints, ...own } = p;
++            void _t;
++            const tpl: Record<string, unknown> = { ...(templates[tplName] || {}), ...own };
++            if (tpl.kind === undefined && tplName) tpl.kind = tplName;   // loader's default
+             const presetKey = guessPresetKey(tpl, presets);
++            const xyz = (pos as number[]) || [0, 0];
+             return {
+               id: uid("u"),
+               presetKey,
+-              name: p.name as string,
+-              side: (p.side as "blue" | "red") || "blue",
+-              pos: [p.pos as number[]][0] as [number, number],
+-              altitude_km: p.altitude as number | undefined,
+-              heading_deg: (p.heading as number) ?? 90,
++              name: name as string,
++              side: (side as "blue" | "red") || "blue",
++              pos: [xyz[0], xyz[1]] as [number, number],
++              altitude_km: (altitude as number | undefined) ?? (xyz.length > 2 ? xyz[2] : undefined),
++              heading_deg: (heading as number) ?? 0,       // engine default
+               speed_kms: tpl.max_speed as number | undefined,
+-              waypoints: p.waypoints as [number, number][] | undefined,
++              waypoints: waypoints as number[][] | undefined,
+               template: tpl,
+             };
+           });
+           useStore.setState({
++            baseScenario: data,
+             airUnits: units,
+             spaceObjects: [],
+             spaceStations: [],
+@@ -174,14 +199,14 @@ export default function Home() {
+             side: "blue",
+             lat: p.defaults.lat ?? 35,
+             lon: p.defaults.lon ?? -100,
+-            sensors: ((p.template.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
++            sensors: ((p.template.sensors as unknown as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+           };
+           addSpaceStation(st);
+           useStore.setState({ selectedId: st.id });
+         }
+       } else {
+         // air-ground
+-        const tpl = { ...p.template } as Record<string, unknown>;
++        const tpl = JSON.parse(JSON.stringify(p.template)) as Record<string, unknown>;
+         const u: AirUnitEntry = {
+           id: uid("u"),
+           presetKey,
+@@ -208,6 +233,7 @@ export default function Home() {
+       setWorld({ width: 300, height: 200, end_time: kind === "space" ? 7200 : 3600, dt: kind === "space" ? 10 : 2 });
+       setRunResult(null);
+       useStore.setState({
++        baseScenario: null,
+         airUnits: [],
+         spaceObjects: [],
+         spaceStations: [],
+@@ -222,24 +248,7 @@ export default function Home() {
+     setRunning(true);
+     setRunError(null);
+     try {
+-      const scn =
+-        domain === "space"
+-          ? buildSpaceScenario({
+-              name: scenarioName,
+-              end_time: useStore.getState().end_time,
+-              dt: useStore.getState().dt,
+-              objects: spaceObjects,
+-              stations: spaceStations,
+-              targets: [],
+-            })
+-          : buildAirGroundScenario({
+-              name: scenarioName,
+-              width: useStore.getState().worldWidth,
+-              height: useStore.getState().worldHeight,
+-              end_time: useStore.getState().end_time,
+-              dt: useStore.getState().dt,
+-              units: airUnits,
+-            });
++      const scn = buildCurrentScenario();
+       const res = (await api.run({ scenario: scn, seed: 7 })) as RunResult;
+       setRunResult(res);
+     } catch (e: unknown) {
+diff --git a/src/components/Editor.tsx b/src/components/Editor.tsx
+index 3510f82..0dad663 100644
+--- a/src/components/Editor.tsx
++++ b/src/components/Editor.tsx
+@@ -1,6 +1,7 @@
+ "use client";
+ import { useStore } from "@/lib/store";
+ import { api } from "@/lib/api";
++import { buildCurrentScenario } from "@/lib/scenarioBuilder";
+ import type { Preset, VerifyResult } from "@/lib/types";
+ import { useMemo, useState } from "react";
+ import { CheckCircle2, XCircle, Plus, Trash2, Gauge, Rocket } from "lucide-react";
+@@ -47,16 +48,11 @@ function SpaceObjectForm({
+     setVerifying(true);
+     setVerifyError(null);
+     try {
+-      const res = await api.verifyMission({
+-        orbit: {
+-          alt_km: orbit.alt_km ?? 800,
+-          inc_deg: orbit.inc_deg,
+-          raan_deg: orbit.raan_deg,
+-          u_deg: orbit.u_deg,
+-        },
+-        sequence: obj.sequence,
+-        dv_kms: obj.dv_kms,
+-      });
++      // Send the whole scenario so Verify runs the same engine steps as Run,
++      // with every other object (rendezvous targets included) in place.
++      const scenario = buildCurrentScenario();
++      if (scenario.domain !== "space") throw new Error("Verify Mission needs a space scenario");
++      const res = await api.verifyMission({ scenario, object: obj.name });
+       setVerifyResult(obj.id, res);
+     } catch (e: unknown) {
+       setVerifyError(e instanceof Error ? e.message : String(e));
+@@ -97,6 +93,22 @@ function SpaceObjectForm({
+ 
+         {/* Orbit */}
+         <Group label="Orbit">
++          {orbit.alt_km === undefined ? (
++            <div className="space-y-1.5 text-[10px] text-[#7a8699]">
++              <div>
++                Defined in the scenario file as{" "}
++                {orbit.tle ? "a TLE" : orbit.intercept ? "an intercept of another object" : "orbital elements"}
++                ; it is sent to the engine unchanged.
++              </div>
++              <button
++                className="px-1.5 py-0.5 rounded border border-[#243049] text-[#d6dde8] hover:border-[#f5b73d]"
++                onClick={() => update(obj.id, { orbit: { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 } })}
++              >
++                Replace with a circular orbit
++              </button>
++            </div>
++          ) : (
++          <>
+           <Field label="Altitude (km)">
+             <input
+               type="number"
+@@ -111,7 +123,7 @@ function SpaceObjectForm({
+             <input
+               type="number"
+               className="input-dark w-full"
+-              value={orbit.inc_deg}
++              value={orbit.inc_deg ?? 0}
+               onChange={(e) =>
+                 update(obj.id, { orbit: { ...orbit, inc_deg: parseFloat(e.target.value) } })
+               }
+@@ -121,7 +133,7 @@ function SpaceObjectForm({
+             <input
+               type="number"
+               className="input-dark w-full"
+-              value={orbit.raan_deg}
++              value={orbit.raan_deg ?? 0}
+               onChange={(e) =>
+                 update(obj.id, { orbit: { ...orbit, raan_deg: parseFloat(e.target.value) } })
+               }
+@@ -131,12 +143,14 @@ function SpaceObjectForm({
+             <input
+               type="number"
+               className="input-dark w-full"
+-              value={orbit.u_deg}
++              value={orbit.u_deg ?? 0}
+               onChange={(e) =>
+                 update(obj.id, { orbit: { ...orbit, u_deg: parseFloat(e.target.value) } })
+               }
+             />
+           </Field>
++          </>
++          )}
+         </Group>
+ 
+         {/* Capabilities */}
+@@ -219,7 +233,12 @@ function MissionSequenceEditor({
+   function addStep(kind: string) {
+     const baseStep: Record<string, unknown> = { do: kind, at: (seq[seq.length - 1]?.at as number ?? 0) + 300 };
+     if (kind === "hohmann") baseStep.alt_km = 850;
+-    if (kind === "change_inclination") baseStep.inc_deg = orbitInc + 5;
++    if (kind === "tangent") baseStep.apsis_alt_km = 1200;
++    if (kind === "circularize") baseStep.when = "apoapsis";
++    if (kind === "change_inclination") {
++      baseStep.inc_deg = orbitInc + 5;
++      baseStep.when = "ascending_node";       // cheapest place for a plane change
++    }
+     if (kind === "burn") baseStep.prograde_ms = 50;
+     if (kind === "rendezvous") {
+       baseStep.target = "";
+@@ -228,7 +247,7 @@ function MissionSequenceEditor({
+     }
+     update(obj.id, { sequence: [...seq, baseStep] });
+   }
+-  const orbitInc = obj.orbit.inc_deg;
++  const orbitInc = obj.orbit.inc_deg ?? 0;
+ 
+   function patchStep(i: number, patch: Record<string, unknown>) {
+     const next = seq.map((s, j) => (i === j ? { ...s, ...patch } : s));
+@@ -242,10 +261,11 @@ function MissionSequenceEditor({
+     <Group label="Mission Sequence">
+       <div className="space-y-1.5">
+         {/* Header row like AFSIM Astrolabe */}
+-        <div className="grid grid-cols-[20px_1fr_80px_80px_24px] gap-1 text-[10px] text-[#7a8699] uppercase">
++        <div className="grid grid-cols-[20px_1fr_60px_70px_70px_24px] gap-1 text-[10px] text-[#7a8699] uppercase">
+           <span>#</span>
+           <span>Event Type</span>
+           <span>at (s)</span>
++          <span>then wait for</span>
+           <span>Param</span>
+           <span></span>
+         </div>
+@@ -255,7 +275,7 @@ function MissionSequenceEditor({
+         {seq.map((s, i) => (
+           <div
+             key={i}
+-            className="grid grid-cols-[20px_1fr_80px_80px_24px] gap-1 items-center text-[11px]"
++            className="grid grid-cols-[20px_1fr_60px_70px_70px_24px] gap-1 items-center text-[11px]"
+           >
+             <span className="text-[#7a8699]">{i + 1}</span>
+             <select
+@@ -277,6 +297,18 @@ function MissionSequenceEditor({
+               value={s.at as number}
+               onChange={(e) => patchStep(i, { at: parseFloat(e.target.value) })}
+             />
++            <select
++              className="input-dark"
++              title="After 'at', wait until the satellite reaches this point on its orbit"
++              value={(s.when as string) ?? "now"}
++              onChange={(e) => patchStep(i, { when: e.target.value })}
++            >
++              <option value="now">—</option>
++              <option value="apoapsis">apoapsis</option>
++              <option value="periapsis">periapsis</option>
++              <option value="ascending_node">asc. node</option>
++              <option value="descending_node">desc. node</option>
++            </select>
+             <ParamInput step={s} onChange={(p) => patchStep(i, p)} />
+             <button
+               onClick={() => removeStep(i)}
+@@ -289,6 +321,7 @@ function MissionSequenceEditor({
+       </div>
+       <div className="flex flex-wrap gap-1 mt-2">
+         <StepBtn label="Hohmann" onClick={() => addStep("hohmann")} />
++        <StepBtn label="Tangent" onClick={() => addStep("tangent")} />
+         <StepBtn label="Circularize" onClick={() => addStep("circularize")} />
+         <StepBtn label="Change Inclination" onClick={() => addStep("change_inclination")} />
+         <StepBtn label="Prograde Burn" onClick={() => addStep("burn")} />
+@@ -399,12 +432,12 @@ function VerifyResultView({ result }: { result: VerifyResult }) {
+           <span>Δv (m/s)</span>
+           <span>Status</span>
+         </div>
+-        {result.rows.map((r) => (
++        {result.rows.map((r, i) => (
+           <div
+-            key={r.step}
++            key={i}
+             className="grid grid-cols-[24px_1fr_70px_70px_1fr] gap-1 px-2 py-1 text-[11px] font-mono"
+           >
+-            <span className="text-[#7a8699]">{r.step + 1}</span>
++            <span className="text-[#7a8699]">{r.step >= 0 ? r.step + 1 : "–"}</span>
+             <span className="text-[#d6dde8] truncate">{r.label}</span>
+             <span className="text-[#d6dde8]">{r.at.toFixed(0)}</span>
+             <span className="text-[#f5b73d]">{r.dv_ms.toFixed(1)}</span>
+@@ -419,6 +452,11 @@ function VerifyResultView({ result }: { result: VerifyResult }) {
+           Initial: {result.initial_orbit.perigee_alt_km.toFixed(0)} × {result.initial_orbit.apogee_alt_km.toFixed(0)} km, i={result.initial_orbit.inc_deg.toFixed(1)}°, T={result.initial_orbit.period_s.toFixed(0)}s
+         </div>
+       )}
++      {result.final_orbit && (
++        <div className="text-[10px] text-[#7a8699] font-mono">
++          Final: {result.final_orbit.perigee_alt_km.toFixed(0)} × {result.final_orbit.apogee_alt_km.toFixed(0)} km, i={result.final_orbit.inc_deg.toFixed(1)}°, T={result.final_orbit.period_s.toFixed(0)}s
++        </div>
++      )}
+     </div>
+   );
+ }
+@@ -569,7 +607,7 @@ function AirUnitForm({
+               />
+             </Field>
+           )}
+-          <Field label="Heading (deg)">
++          <Field label="Heading (deg, 0 = +x, CCW)">
+             <input
+               type="number"
+               className="input-dark w-full"
+diff --git a/src/components/Viewer3D.tsx b/src/components/Viewer3D.tsx
+index 5e0676d..1b9cb00 100644
+--- a/src/components/Viewer3D.tsx
++++ b/src/components/Viewer3D.tsx
+@@ -73,11 +73,29 @@ export function Viewer3D({ result, onReady }: Props) {
+ }
+ 
+ /**
+- * Build a synthetic minisim-replay-1 shell for a space scenario so the original
+- * viewer's globe view can render the satellites.
++ * Build a minisim-replay-1 shell for a space scenario so the original viewer's
++ * globe view can render the satellites. Each satellite carries its orbit
++ * segments (start orbit, then the orbit after every burn the engine made), so
++ * the globe replays manoeuvres instead of drawing one fixed orbit.
+  */
++type OrbitLike = import("@/lib/types").OrbitDict;
++const rad = (d: number | undefined) => (d ?? 0) * (Math.PI / 180);
++function toViewerOrbit(o: OrbitLike) {
++  return {
++    a: o.a_km,
++    e: o.e,
++    inc: rad(o.inc_deg),
++    raan: rad(o.raan_deg),
++    argp: rad(o.argp_deg),
++    m0: rad(o.m0_deg ?? o.m_deg),
++    epoch: o.epoch_s ?? 0,
++  };
++}
++
+ function buildSpaceReplayShell(r: import("@/lib/types").SpaceRunResult) {
+   const end = r.end_time || 7200;
++  // Centre the "battle area" on the scenario's first ground target or station.
++  const anchor = r.targets?.[0] ?? r.stations?.[0];
+   return {
+     format: "minisim-replay-1",
+     name: r.name,
+@@ -93,23 +111,20 @@ function buildSpaceReplayShell(r: import("@/lib/types").SpaceRunResult) {
+     events: r.events.map(([t, kind, text]) => [t, kind, text]),
+     shots: [],
+     space: {
+-      origin: { lat: 35, lon: 45 },
++      origin: anchor ? { lat: anchor.lat, lon: anchor.lon } : { lat: 35, lon: 45 },
+       satellites: r.objects
+         .filter((o) => o.orbit)
+-        .map((o) => ({
+-          name: o.name,
+-          side: o.side,
+-          min_elev: o.payload?.min_elev_deg ?? 10,
+-          orbit: {
+-            a: o.orbit!.a_km,
+-            e: o.orbit!.e,
+-            inc: o.orbit!.inc_deg * (Math.PI / 180),
+-            raan: o.orbit!.raan_deg * (Math.PI / 180),
+-            argp: o.orbit!.argp_deg * (Math.PI / 180),
+-            m0: (o.orbit!.m0_deg ?? o.orbit!.m_deg ?? 0) * (Math.PI / 180),
+-            epoch: 0,
+-          },
+-        })),
++        .map((o) => {
++          const segs = (o.segments?.length ? o.segments : [o.orbit!]).map(toViewerOrbit);
++          return {
++            name: o.name,
++            side: o.side,
++            min_elev: o.payload?.min_elev_deg ?? 10,
++            orbit: segs[0],
++            segments: segs,
++            lost_at: o.lost_at ?? null,
++          };
++        }),
+     },
+   };
+ }
+diff --git a/src/lib/api.ts b/src/lib/api.ts
+index cfe63a9..6a9c0f6 100644
+--- a/src/lib/api.ts
++++ b/src/lib/api.ts
+@@ -78,12 +78,7 @@ export const api = {
+   getCatalogue: () => getJson<Catalogue>("/catalogue"),
+   getPresets: () => getJson<Record<string, Preset>>("/presets"),
+ 
+-  verifyMission: (body: {
+-    orbit: Record<string, number>;
+-    sequence: unknown[];
+-    dv_kms?: number;
+-    target_orbits?: Record<string, unknown>;
+-  }) => postJson<VerifyResult>("/verify-mission", body),
++  verifyMission: (body: { scenario: Record<string, unknown>; object: string }) => postJson<VerifyResult>("/verify-mission", body),
+ 
+   run: (body: { scenario: Record<string, unknown>; seed?: number }) =>
+     postJson<RunResult>("/run", body),
+diff --git a/src/lib/scenarioBuilder.ts b/src/lib/scenarioBuilder.ts
+index 0116fee..3ce9716 100644
+--- a/src/lib/scenarioBuilder.ts
++++ b/src/lib/scenarioBuilder.ts
+@@ -1,11 +1,31 @@
+ "use client";
+-import type {
+-  AirUnitEntry,
+-  SpaceObjectEntry,
+-  SpaceStationEntry,
++import {
++  useStore,
++  type AirUnitEntry,
++  type SpaceObjectEntry,
++  type SpaceStationEntry,
+ } from "./store";
+ 
+-// Convert the editor state into a minisim scenario dict the /run endpoint accepts.
++// Turn the editor state back into a minisim scenario dict for /run and
++// /verify-mission.
++//
++// Rule: start from the scenario file exactly as it was loaded (`base`) and
++// overwrite only what the editor manages. Everything the editor doesn't show
++// — terrain, plugins, overhead satellites, constellations, targets, settings,
++// catalogue links, per-unit behaviors — goes back to the engine untouched.
++
++function clone<T>(v: T): T {
++  return v === undefined ? v : JSON.parse(JSON.stringify(v));
++}
++
++const DEFAULT_SPACE_SETTINGS = {
++  conjunction_km: 10,
++  collision_km: 0.1,
++  debris_per_object: 8,
++  avoid_km: 2,
++  avoid_dv_kms: 0.001,
++};
++
+ export function buildAirGroundScenario(opts: {
+   name: string;
+   width: number;
+@@ -13,41 +33,40 @@ export function buildAirGroundScenario(opts: {
+   end_time: number;
+   dt: number;
+   units: AirUnitEntry[];
++  base?: Record<string, unknown> | null;
+ }): Record<string, unknown> {
+   const { name, width, height, end_time, dt, units } = opts;
+-  // Each unit gets its OWN template (keyed by unit id) so that per-unit edits
+-  // to sensors, weapons, HP, comms, etc. are all sent to the backend.
++  const base = clone(opts.base ?? {}) as Record<string, unknown>;
++  delete base.templates;
++  delete base.platforms;
++  delete base.domain;
++
++  // Each unit gets its OWN template (keyed by unit id) so per-unit edits to
++  // sensors, weapons, HP, comms, behaviors etc. all reach the engine.
+   const templates: Record<string, Record<string, unknown>> = {};
+   const platforms = units.map((u) => {
+     const tplKey = `${u.presetKey}__${u.id}`;
+-    // Deep-copy the unit's template (which may have been edited by the user)
+-    // and apply the speed override if the user changed it.
+-    const tpl: Record<string, unknown> = JSON.parse(JSON.stringify(u.template));
+-    if (u.speed_kms !== undefined) {
+-      tpl.max_speed = u.speed_kms;
+-    }
+-    if (u.altitude_km !== undefined) {
+-      tpl.altitude = u.altitude_km;
+-    }
++    const tpl = clone(u.template) as Record<string, unknown>;
++    if (u.speed_kms !== undefined) tpl.max_speed = u.speed_kms;
++    if (u.altitude_km !== undefined) tpl.altitude = u.altitude_km;
+     templates[tplKey] = tpl;
+ 
+     const spec: Record<string, unknown> = {
+       template: tplKey,
+       name: u.name,
+       side: u.side,
+-      pos: [u.pos[0], u.pos[1]] as number[],
++      pos: [u.pos[0], u.pos[1]],
++      heading: u.heading_deg,
+     };
+     if (u.altitude_km !== undefined) spec.altitude = u.altitude_km;
+-    if (u.heading_deg !== undefined) spec.heading = u.heading_deg;
+-    if (u.waypoints && u.waypoints.length) {
+-      spec.waypoints = u.waypoints.map((w) => [w[0], w[1]]);
+-    }
++    if (u.waypoints && u.waypoints.length) spec.waypoints = clone(u.waypoints);
+     return spec;
+   });
+ 
+   return {
++    ...base,
+     name,
+-    world: { width, height },
++    world: { ...((base.world as Record<string, unknown>) ?? {}), width, height },
+     dt,
+     end_time,
+     templates,
+@@ -55,62 +74,77 @@ export function buildAirGroundScenario(opts: {
+   };
+ }
+ 
++export function spaceObjectSpec(o: SpaceObjectEntry): Record<string, unknown> {
++  const out = clone(o.spec ?? {}) as Record<string, unknown>;
++  if (o.from_catalogue) out.from_catalogue = o.from_catalogue;
++  out.name = o.name;
++  out.side = o.side;
++  out.orbit = clone(o.orbit);
++  if (o.kind) out.kind = o.kind;
++  const set = (key: string, v: unknown) => {
++    if (v === undefined || v === null || (Array.isArray(v) && v.length === 0)) delete out[key];
++    else out[key] = clone(v);
++  };
++  set("dv_kms", o.dv_kms);
++  set("avoid", o.avoid);
++  set("signature", o.signature);
++  set("payload", o.payload);
++  set("sensors", o.sensors);
++  set("sequence", o.sequence);
++  return out;
++}
++
+ export function buildSpaceScenario(opts: {
+   name: string;
+   end_time: number;
+   dt: number;
+   objects: SpaceObjectEntry[];
+   stations: SpaceStationEntry[];
+-  targets?: { name: string; lat: number; lon: number }[];
++  base?: Record<string, unknown> | null;
+ }): Record<string, unknown> {
+-  const { name, end_time, dt, objects, stations, targets } = opts;
+-  const hasCatalogueRef = objects.some((o) => o.from_catalogue);
++  const { name, end_time, dt, objects, stations } = opts;
++  const base = clone(opts.base ?? {}) as Record<string, unknown>;
+   const out: Record<string, unknown> = {
++    ...base,
+     domain: "space",
+     name,
+     dt,
+     end_time,
+-    settings: {
+-      conjunction_km: 10,
+-      collision_km: 0.1,
+-      debris_per_object: 8,
+-      avoid_km: 2,
+-      avoid_dv_kms: 0.001,
+-    },
+-  };
+-  if (hasCatalogueRef) out.catalogue = "catalogue.json";
+-  return { ...out,
+-    objects: objects.map((o) => {
+-      // Catalogue objects: just emit {"from_catalogue": "<name>"} so minisim's
+-      // loader can resolve them.
+-      if (o.from_catalogue) {
+-        return { from_catalogue: o.from_catalogue };
+-      }
+-      const out: Record<string, unknown> = {
+-        name: o.name,
+-        side: o.side,
+-        orbit: o.orbit,
+-      };
+-      if (o.kind) out.kind = o.kind;
+-      if (o.dv_kms !== undefined) out.dv_kms = o.dv_kms;
+-      if (o.avoid !== undefined) out.avoid = o.avoid;
+-      if (o.signature !== undefined) out.signature = o.signature;
+-      if (o.payload) out.payload = o.payload;
+-      if (o.sensors && o.sensors.length) out.sensors = o.sensors;
+-      if (o.sequence && o.sequence.length) {
+-        // normalize: drop hohmann (already expanded by verify earlier? no — verify
+-        // is separate. The /run python wraps hohmann into tangent+circularize.)
+-        out.sequence = o.sequence.map((s) => ({ ...s }));
+-      }
+-      return out;
+-    }),
++    settings: base.settings ?? DEFAULT_SPACE_SETTINGS,
++    targets: base.targets ?? [],
++    objects: objects.map(spaceObjectSpec),
+     stations: stations.map((s) => ({
++      ...(clone(s.spec ?? {}) as Record<string, unknown>),
+       name: s.name,
+       side: s.side,
+       lat: s.lat,
+       lon: s.lon,
+-      sensors: s.sensors,
++      sensors: clone(s.sensors),
+     })),
+-    targets: targets ?? [],
+   };
++  if (objects.some((o) => o.from_catalogue) && !out.catalogue) out.catalogue = "catalogue.json";
++  return out;
++}
++
++/** The scenario as it stands in the editor right now. */
++export function buildCurrentScenario(): Record<string, unknown> {
++  const s = useStore.getState();
++  return s.domain === "space"
++    ? buildSpaceScenario({
++        name: s.scenarioTitle || s.scenarioName,
++        end_time: s.end_time,
++        dt: s.dt,
++        objects: s.spaceObjects,
++        stations: s.spaceStations,
++        base: s.baseScenario,
++      })
++    : buildAirGroundScenario({
++        name: s.scenarioTitle || s.scenarioName,
++        width: s.worldWidth,
++        height: s.worldHeight,
++        end_time: s.end_time,
++        dt: s.dt,
++        units: s.airUnits,
++        base: s.baseScenario,
++      });
+ }
+diff --git a/src/lib/store.ts b/src/lib/store.ts
+index 3ee79ab..35d8206 100644
+--- a/src/lib/store.ts
++++ b/src/lib/store.ts
+@@ -11,18 +11,31 @@ export interface AirUnitEntry {
+   side: "blue" | "red";
+   pos: [number, number];      // x, y km
+   altitude_km?: number;       // for air
+-  heading_deg: number;
++  heading_deg: number;        // engine convention: 0 = +x (east), counter-clockwise
+   speed_kms?: number;
+-  waypoints?: [number, number][];
+-  template: Record<string, unknown>;  // full template snapshot from preset
++  waypoints?: number[][];     // [x, y] or [x, y, altitude_km], kept as loaded
++  // Full template snapshot. For units loaded from a scenario file, any
++  // per-platform keys (behaviors, fuel, home, ...) are folded in here, so the
++  // editor's changes are the ones the engine sees.
++  template: Record<string, unknown>;
+ }
+ 
++// Any orbit form minisim accepts: circular {alt_km, inc_deg, raan_deg, u_deg},
++// elements {a_km, e, ...}, {tle: [...]} or {intercept: {...}}.
++export type SpaceOrbit = {
++  alt_km?: number;
++  inc_deg?: number;
++  raan_deg?: number;
++  u_deg?: number;
++  [key: string]: unknown;
++};
++
+ export interface SpaceObjectEntry {
+   id: string;
+   presetKey: string;          // e.g. "leo-sat", "geo-sat"
+   name: string;
+   side: "blue" | "red";
+-  orbit: { alt_km?: number; inc_deg: number; raan_deg: number; u_deg: number };
++  orbit: SpaceOrbit;
+   dv_kms?: number;
+   avoid?: boolean;
+   payload?: { type: string; min_elev_deg: number } | null;
+@@ -31,6 +44,7 @@ export interface SpaceObjectEntry {
+   sensors: Record<string, unknown>[];
+   from_catalogue?: string;    // pull object from catalogue.json by name
+   kind?: string;              // rocket body | satellite | debris
++  spec?: Record<string, unknown>;  // the object exactly as loaded (keeps keys the editor doesn't show)
+ }
+ 
+ export interface SpaceStationEntry {
+@@ -41,6 +55,7 @@ export interface SpaceStationEntry {
+   lat: number;
+   lon: number;
+   sensors: Record<string, unknown>[];
++  spec?: Record<string, unknown>;  // the station exactly as loaded
+ }
+ 
+ interface AppState {
+@@ -53,6 +68,11 @@ interface AppState {
+   scenarioTitle: string;
+   setScenario: (name: string, title: string) => void;
+ 
++  // The scenario file as loaded (null for a from-scratch scenario). Run sends
++  // it back with the editor's changes applied, so keys the editor does not
++  // show (terrain, plugins, constellations, targets, settings, ...) survive.
++  baseScenario: Record<string, unknown> | null;
++
+   // world / sim settings
+   worldWidth: number;
+   worldHeight: number;
+@@ -109,6 +129,8 @@ export const useStore = create<AppState>((set) => ({
+   scenarioTitle: "Orbital Watch",
+   setScenario: (name, title) => set({ scenarioName: name, scenarioTitle: title }),
+ 
++  baseScenario: null,
++
+   worldWidth: 300,
+   worldHeight: 200,
+   end_time: 7200,
+diff --git a/src/lib/types.ts b/src/lib/types.ts
+index 2e824c1..9a7922f 100644
+--- a/src/lib/types.ts
++++ b/src/lib/types.ts
+@@ -141,6 +141,7 @@ export interface OrbitDict {
+   argp_deg: number;
+   m_deg?: number;
+   m0_deg?: number;
++  epoch_s?: number;
+   period_s: number;
+   perigee_alt_km: number;
+   apogee_alt_km: number;
+@@ -155,6 +156,7 @@ export interface VerifyResult {
+   rows: VerifyRow[];
+   event_types: string[];
+   initial_orbit: OrbitDict;
++  final_orbit?: OrbitDict;
+ }
+ 
+ // Run result types ----------------------------------------------------------
+@@ -198,6 +200,8 @@ export interface SpaceObjectOut {
+   dv_kms: number;
+   avoid: boolean;
+   orbit: OrbitDict | null;
++  segments?: OrbitDict[];      // orbit at the start, then after every burn
++  lost_at?: number | null;     // when the object was destroyed / re-entered
+   payload: { type?: string; min_elev_deg?: number } | null;
+   rpo_target: string | null;
+ }

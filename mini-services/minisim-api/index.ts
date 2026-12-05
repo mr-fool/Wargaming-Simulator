@@ -6,7 +6,7 @@
  *   GET  /scenarios/:name                full scenario JSON
  *   GET  /catalogue                      notional satellite catalogue
  *   GET  /presets                         unit-template presets (MiG-29, Geran-4, ...)
- *   POST /verify-mission                 verify an orbital mission sequence
+ *   POST /verify-mission                 { scenario, object } -> verify one object's mission
  *   POST /run                            run a scenario (space or air-ground) and return replay data
  *   GET  /health
  *
@@ -14,7 +14,7 @@
  * ?XTransformPort=3031 on every request.
  */
 import { spawn, spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
@@ -246,9 +246,10 @@ function readBody(req): Promise<any> {
 const PYTHON_BIN = process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3");
 
 function runPython(scriptPath: string, payload: any): { ok: boolean; stdout: string; stderr: string } {
-  const tmp = join(RUN_DIR, `payload_${Date.now()}.json`);
+  const tmp = join(RUN_DIR, `payload_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
   writeFileSync(tmp, JSON.stringify(payload));
   const r = spawnSync(PYTHON_BIN, [scriptPath, tmp], { encoding: "utf8", timeout: 60000 });
+  try { unlinkSync(tmp); } catch { /* already gone */ }
   return { ok: r.status === 0, stdout: r.stdout || "", stderr: r.stderr || "" };
 }
 
