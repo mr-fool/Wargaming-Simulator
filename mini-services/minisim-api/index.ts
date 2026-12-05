@@ -1,0 +1,368 @@
+/**
+ * minisim-api — FastAPI-style bridge that wraps the real minisim Python engine.
+ *
+ * Endpoints:
+ *   GET  /scenarios                      list bundled scenarios
+ *   GET  /scenarios/:name                full scenario JSON
+ *   GET  /catalogue                      notional satellite catalogue
+ *   GET  /presets                         unit-template presets (MiG-29, Geran-4, ...)
+ *   POST /verify-mission                 verify an orbital mission sequence
+ *   POST /run                            run a scenario (space or air-ground) and return replay data
+ *   GET  /health
+ *
+ * Listens on port 3031. Reached from the Next app via the gateway with
+ * ?XTransformPort=3031 on every request.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:http";
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PORT = 3031;
+
+// ---- paths --------------------------------------------------------------------
+const SCENARIO_DIR = join(__dirname, "minisim_pkg", "scenarios");
+const RUN_DIR = join(__dirname, "runs");
+if (!existsSync(RUN_DIR)) mkdirSync(RUN_DIR, { recursive: true });
+
+// ---- unit-template presets (notional gameplay values, NOT real systems) -------
+// These are the editor defaults the user asked for. Numbers are invented for
+// gameplay and do not describe any real system, matching minisim's own convention.
+const PRESETS = {
+  // Air presets --------------------------------------------------------------
+  "mig-29": {
+    label: "MiG-29 Fulcrum",
+    type: "air",
+    kind: "fighter",
+    template: {
+      kind: "fighter",
+      domain: "air",
+      symbol: "f",
+      icon: "fighter",
+      max_speed: 0.28,            // km/s (~1000 km/h gameplay)
+      hp: 1,
+      comms_km: 150,
+      altitude: 9,                // cruise altitude km
+      climb_rate: 0.08,
+      fuel: 1100,
+      burn_per_km: 1.0,
+      turnaround_s: 300,
+      signature: 1.0,
+      sensors: [
+        { name: "nose radar", range_km: 70, fov_deg: 120, p_detect: 0.85, scan_s: 4, domains: ["air"] }
+      ],
+      weapons: [
+        { name: "air missile", range_km: 35, speed_kms: 1.0, pk: 0.5, damage: 1, ammo: 4, reload_s: 8, domains: ["air"] },
+        { name: "ground missile", range_km: 25, speed_kms: 0.3, pk: 0.7, damage: 2, ammo: 2, reload_s: 6, domains: ["ground"] }
+      ],
+      behaviors: ["engage", "orders", "retreat", "pursue", "hold"]
+    },
+    defaults: { speed_kms: 0.28, altitude_km: 9, heading_deg: 90 }
+  },
+  "f-16": {
+    label: "F-16 Fighting Falcon",
+    type: "air",
+    kind: "fighter",
+    template: {
+      kind: "fighter", domain: "air", symbol: "f", icon: "fighter",
+      max_speed: 0.30, hp: 1, comms_km: 160, altitude: 10, climb_rate: 0.09,
+      fuel: 1200, burn_per_km: 0.9, turnaround_s: 300, signature: 0.9,
+      sensors: [{ name: "nose radar", range_km: 80, fov_deg: 120, p_detect: 0.88, scan_s: 4, domains: ["air"] }],
+      weapons: [
+        { name: "air missile", range_km: 40, speed_kms: 1.0, pk: 0.55, damage: 1, ammo: 6, reload_s: 8, domains: ["air"] },
+        { name: "ground missile", range_km: 28, speed_kms: 0.3, pk: 0.7, damage: 2, ammo: 2, reload_s: 6, domains: ["ground"] }
+      ],
+      behaviors: ["engage", "orders", "retreat", "pursue", "hold"]
+    },
+    defaults: { speed_kms: 0.30, altitude_km: 10, heading_deg: 90 }
+  },
+  "geran-4": {
+    label: "Geran-4 (one-way attack drone)",
+    type: "air",
+    kind: "drone",
+    template: {
+      kind: "drone", domain: "air", symbol: "d", icon: "drone",
+      max_speed: 0.06,             // slow, loitering
+      hp: 1, expendable: true, signature: 0.45, comms_km: 80,
+      altitude: 0.6, climb_rate: 0.02, fuel: 600, burn_per_km: 0.4,
+      sensors: [{ name: "terminal seeker", range_km: 30, fov_deg: 90, p_detect: 0.7, scan_s: 5, domains: ["ground"] }],
+      weapons: [],
+      behaviors: ["one_way_attack", "orders", "patrol", "hold"]
+    },
+    defaults: { speed_kms: 0.06, altitude_km: 0.6, heading_deg: 270 }
+  },
+  "wasp": {
+    label: "Wasp scout drone",
+    type: "air",
+    kind: "drone",
+    template: {
+      kind: "drone", domain: "air", symbol: "d", icon: "drone",
+      max_speed: 0.05, hp: 1, expendable: true, signature: 0.5, comms_km: 100,
+      altitude: 0.5, climb_rate: 0.02, fuel: 500, burn_per_km: 0.3,
+      sensors: [{ name: "eo camera", range_km: 25, fov_deg: 90, p_detect: 0.75, scan_s: 5, domains: ["ground"] }],
+      weapons: [],
+      behaviors: ["patrol", "orders", "hold"]
+    },
+    defaults: { speed_kms: 0.05, altitude_km: 0.5, heading_deg: 90 }
+  },
+  "scout": {
+    label: "High-altitude scout",
+    type: "air",
+    kind: "scout",
+    template: {
+      kind: "scout", domain: "air", symbol: "s", icon: "scout",
+      max_speed: 0.15, hp: 1, signature: 1.3, comms_km: 250,
+      altitude: 10, climb_rate: 0.04, fuel: 1200, burn_per_km: 1.0, turnaround_s: 300,
+      sensors: [{ name: "wide radar", range_km: 140, p_detect: 0.9, scan_s: 6, domains: ["air", "ground"] }],
+      behaviors: ["orders", "retreat", "patrol", "hold"]
+    },
+    defaults: { speed_kms: 0.15, altitude_km: 10, heading_deg: 90 }
+  },
+  "crow": {
+    label: "Crow jammer aircraft",
+    type: "air",
+    kind: "jammer",
+    template: {
+      kind: "jammer", domain: "air", symbol: "j", icon: "jammer",
+      max_speed: 0.12, hp: 1, comms_km: 200, altitude: 7, climb_rate: 0.04,
+      fuel: 1000, burn_per_km: 1.0, turnaround_s: 300,
+      sensors: [{ name: "esa", range_km: 90, p_detect: 0.85, scan_s: 6, domains: ["air"] }],
+      jammers: [{ name: "noise jammer", range_km: 90, strength: 0.6, on: true }],
+      behaviors: ["orders", "retreat", "patrol", "hold"]
+    },
+    defaults: { speed_kms: 0.12, altitude_km: 7, heading_deg: 90 }
+  },
+  // Ground presets -----------------------------------------------------------
+  "radar": {
+    label: "Search radar (ground)",
+    type: "ground",
+    kind: "radar",
+    template: {
+      kind: "radar", domain: "ground", symbol: "r", icon: "radar",
+      hp: 2, comms_km: 200,
+      sensors: [{ name: "search radar", range_km: 110, p_detect: 0.9, scan_s: 6, domains: ["air"] }],
+      behaviors: ["hold"]
+    },
+    defaults: {}
+  },
+  "launcher": {
+    label: "SAM launcher (ground)",
+    type: "ground",
+    kind: "launcher",
+    template: {
+      kind: "launcher", domain: "ground", symbol: "l", icon: "launcher",
+      hp: 2, signature: 0.6, comms_km: 200,
+      sensors: [{ name: "fire radar", range_km: 55, p_detect: 0.8, scan_s: 4, domains: ["air"] }],
+      weapons: [{ name: "interceptor", range_km: 40, speed_kms: 0.9, pk: 0.45, damage: 1, ammo: 6, reload_s: 12, domains: ["air"] }],
+      behaviors: ["engage", "hold"]
+    },
+    defaults: {}
+  },
+  "comm-link": {
+    label: "Communications relay (ground)",
+    type: "ground",
+    kind: "comm",
+    template: {
+      kind: "comm", domain: "ground", symbol: "c", icon: "radar",
+      hp: 1, comms_km: 400,
+      sensors: [],
+      behaviors: ["hold"]
+    },
+    defaults: {}
+  },
+  // Space presets ------------------------------------------------------------
+  "leo-sat": {
+    label: "LEO surveillance satellite",
+    type: "space",
+    template: {
+      orbit: { alt_km: 1200, inc_deg: 55, raan_deg: 20, u_deg: 0 },
+      side: "blue", kind: "satellite",
+      signature: 1.0, dv_kms: 0.05, avoid: true,
+      payload: { type: "isr", min_elev_deg: 15 },
+      sensors: [{ kind: "space", range_km: 600, sigma_km: 0.05, p_detect: 0.95 }]
+    },
+    defaults: { alt_km: 1200, inc_deg: 55, raan_deg: 20, u_deg: 0 }
+  },
+  "geo-sat": {
+    label: "Geostationary satellite",
+    type: "space",
+    template: {
+      orbit: { alt_km: 35786, inc_deg: 0, raan_deg: 0, u_deg: 0 },
+      side: "blue", kind: "satellite", signature: 1.2, dv_kms: 0.5
+    },
+    defaults: { alt_km: 35786, inc_deg: 0, raan_deg: 0, u_deg: 0 }
+  },
+  "ground-radar-site": {
+    label: "Ground radar site (space watch)",
+    type: "space-ground",
+    template: {
+      side: "blue",
+      sensors: [{ kind: "radar", range_km: 3500, min_elev_deg: 10, sigma_km: 0.1, p_detect: 0.9 }]
+    },
+    defaults: { lat: 60, lon: -150 }
+  },
+  "ground-optical-site": {
+    label: "Ground optical site (space watch)",
+    type: "space-ground",
+    template: {
+      side: "blue",
+      sensors: [{ kind: "optical", range_km: 40000, min_elev_deg: 15, sigma_km: 0.05, p_detect: 0.7 }]
+    },
+    defaults: { lat: 35, lon: -100 }
+  }
+};
+
+// ---- HTTP helpers ------------------------------------------------------------
+function send(res, status, body, headers = {}) {
+  const json = JSON.stringify(body);
+  res.writeHead(status, {
+    "Content-Type": "application/json",
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
+    "Access-Control-Allow-Headers": "Content-Type",
+    ...headers,
+  });
+  res.end(json);
+}
+
+function readBody(req): Promise<any> {
+  return new Promise((resolve, reject) => {
+    let buf = "";
+    req.on("data", (c) => (buf += c));
+    req.on("end", () => {
+      try { resolve(buf ? JSON.parse(buf) : {}); }
+      catch (e) { reject(e); }
+    });
+    req.on("error", reject);
+  });
+}
+
+// ---- run python --------------------------------------------------------------
+// Pick the right Python executable for the platform. On Windows it's `python`,
+// on Linux/macOS it's usually `python3`. You can override with the env var
+// PYTHON_BIN if your setup differs.
+const PYTHON_BIN = process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3");
+
+function runPython(scriptPath: string, payload: any): { ok: boolean; stdout: string; stderr: string } {
+  const tmp = join(RUN_DIR, `payload_${Date.now()}.json`);
+  writeFileSync(tmp, JSON.stringify(payload));
+  const r = spawnSync(PYTHON_BIN, [scriptPath, tmp], { encoding: "utf8", timeout: 60000 });
+  return { ok: r.status === 0, stdout: r.stdout || "", stderr: r.stderr || "" };
+}
+
+// ---- routes ------------------------------------------------------------------
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url || "/", `http://localhost:${PORT}`);
+  const path = url.pathname;
+
+  if (req.method === "OPTIONS") return send(res, 204, {});
+
+  try {
+    // GET /health
+    if (path === "/health" && req.method === "GET") {
+      return send(res, 200, { ok: true, port: PORT, ts: Date.now() });
+    }
+
+    // GET /presets
+    if (path === "/presets" && req.method === "GET") {
+      return send(res, 200, PRESETS);
+    }
+
+    // GET /scenarios
+    if (path === "/scenarios" && req.method === "GET") {
+      const files = readdirSync(SCENARIO_DIR).filter(f => f.endsWith(".json"));
+      const out = files.map(f => {
+        const name = f.replace(/\.json$/, "");
+        let data: any = {};
+        try { data = JSON.parse(readFileSync(join(SCENARIO_DIR, f), "utf8")); } catch {}
+        return {
+          name,
+          file: f,
+          title: data.name || name,
+          domain: data.domain || "air-ground",
+          description: scenarioDescription(name, data)
+        };
+      });
+      return send(res, 200, out);
+    }
+
+    // GET /scenarios/:name
+    const m = path.match(/^\/scenarios\/([\w-]+)$/);
+    if (m && req.method === "GET") {
+      const file = join(SCENARIO_DIR, `${m[1]}.json`);
+      if (!existsSync(file)) return send(res, 404, { error: "not found" });
+      const data = JSON.parse(readFileSync(file, "utf8"));
+      return send(res, 200, data);
+    }
+
+    // GET /catalogue
+    if (path === "/catalogue" && req.method === "GET") {
+      const file = join(SCENARIO_DIR, "catalogue.json");
+      if (!existsSync(file)) return send(res, 404, { error: "no catalogue" });
+      const data = JSON.parse(readFileSync(file, "utf8"));
+      return send(res, 200, data);
+    }
+
+    // GET /empty-space  — blank space scenario with one default satellite
+    if (path === "/empty-space" && req.method === "GET") {
+      return send(res, 200, {
+        domain: "space",
+        name: "Empty Space",
+        dt: 10,
+        end_time: 7200,
+        settings: { conjunction_km: 10, collision_km: 0.1, debris_per_object: 8, avoid_km: 2, avoid_dv_kms: 0.001 },
+        objects: [
+          {
+            name: "Sat-1",
+            side: "blue",
+            orbit: { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
+            dv_kms: 0.5,
+            payload: { type: "isr", min_elev_deg: 15 },
+            sensors: [{ kind: "space", range_km: 600, sigma_km: 0.05, p_detect: 0.95 }]
+          }
+        ],
+        stations: [],
+        targets: []
+      });
+    }
+
+    // POST /verify-mission  { orbit, sequence, dv_kms }
+    if (path === "/verify-mission" && req.method === "POST") {
+      const body = await readBody(req);
+      const r = runPython(join(__dirname, "verify_mission.py"), body);
+      if (!r.ok) return send(res, 500, { error: r.stderr || "verify failed" });
+      try { return send(res, 200, JSON.parse(r.stdout)); }
+      catch { return send(res, 500, { error: "bad python output", stdout: r.stdout, stderr: r.stderr }); }
+    }
+
+    // POST /run  { scenario, seed }
+    if (path === "/run" && req.method === "POST") {
+      const body = await readBody(req);
+      const r = runPython(join(__dirname, "run_scenario.py"), body);
+      if (!r.ok) return send(res, 500, { error: r.stderr || "run failed" });
+      try { return send(res, 200, JSON.parse(r.stdout)); }
+      catch { return send(res, 500, { error: "bad python output", stdout: r.stdout.slice(0, 2000), stderr: r.stderr.slice(0, 2000) }); }
+    }
+
+    return send(res, 404, { error: "not found", path });
+  } catch (e: any) {
+    return send(res, 500, { error: e?.message || String(e) });
+  }
+});
+
+server.listen(PORT, () => {
+  console.log(`[minisim-api] listening on :${PORT}`);
+});
+
+function scenarioDescription(name, data): string {
+  switch (name) {
+    case "orbital_watch": return "Blue ISR satellites vs red rendezvous inspector; ground radars + optical sites.";
+    case "catalogue":    return "Notional catalogue of rocket bodies and satellites for 'add from catalogue'.";
+    case "overwatch":    return "Border Patrol with a blue imaging satellite passing overhead.";
+    case "border_patrol":return "Classic blue-on-red ground/air battle over hilly terrain.";
+    case "escort_mission":return "Plug-in demo: escort Owl with Hawks while red attacks.";
+    default: return data?.name ? `${data.name} scenario` : "";
+  }
+}

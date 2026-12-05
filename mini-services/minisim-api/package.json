@@ -1,0 +1,15 @@
+{
+  "name": "minisim-api",
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx index.ts",
+    "dev:hot": "tsx watch index.ts",
+    "dev:bun": "bun --hot index.ts"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "tsx": "^4.0.0",
+    "@types/node": "^20.0.0"
+  }
+}
