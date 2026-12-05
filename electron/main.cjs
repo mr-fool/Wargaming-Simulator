@@ -39,11 +39,11 @@ const npxCmd = isWin ? 'npx.cmd' : 'npx';
 
 function log(line) {
   // Tag every line so you can tell which child process produced it.
-  console.log(`[minisim-studio] ${line}`);
+  console.log(`[wargaming-sim] ${line}`);
 }
 
 function startBackend() {
-  log('starting backend on port 3031 …');
+  log('starting backend on port 3031 ...');
   backendProc = spawn(npxCmd, ['tsx', 'index.ts'], {
     cwd: BACKEND_DIR,
     shell: true,
@@ -58,7 +58,7 @@ function startBackend() {
 }
 
 function startNext() {
-  log('starting Next.js on port 3000 …');
+  log('starting Next.js on port 3000 ...');
   nextProc = spawn(npxCmd, ['next', 'dev', '-p', '3000'], {
     cwd: ROOT,
     shell: true,
@@ -154,7 +154,7 @@ app.whenReady().then(async () => {
   startNext();
 
   try {
-    log('waiting for backend …');
+    log('waiting for backend ...');
     await waitFor(BACKEND_URL, { timeoutMs: 30000, label: 'backend' });
     log('backend is up');
   } catch (e) {
@@ -163,7 +163,7 @@ app.whenReady().then(async () => {
   }
 
   try {
-    log('waiting for Next.js …');
+    log('waiting for Next.js ...');
     await waitFor(NEXT_URL, { timeoutMs: 90000, label: 'Next.js' });
     log('Next.js is up');
   } catch (e) {

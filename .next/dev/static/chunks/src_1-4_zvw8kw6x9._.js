@@ -2086,12 +2086,64 @@ _s5(AirGroundEditor, "a4wJML4OxexaF9DavC9BrnS9sGs=", false, function() {
     ];
 });
 _c8 = AirGroundEditor;
+// What each preset type is — helps the user understand what scout/wasp/crow/radar mean
+const PRESET_DESCRIPTIONS = {
+    "mig-29": "Air superiority fighter. Fast, carries air-to-air and ground missiles.",
+    "f-16": "Multirole fighter. Similar to MiG-29 but with more ammo.",
+    "geran-4": "Slow one-way attack drone. Flies low, hard to detect, steers to ground targets.",
+    "wasp": "Small scout drone. Loiters at low altitude, spots ground units.",
+    "scout": "High-altitude reconnaissance aircraft. Wide radar, sees far, no weapons.",
+    "crow": "Electronic warfare jammer. Shrinks enemy radar range near it.",
+    "radar": "Ground-based search radar. Stationary, detects aircraft at long range.",
+    "launcher": "Surface-to-air missile launcher. Fires interceptors at aircraft.",
+    "comm-link": "Communications relay. Extends the comms network for nearby units.",
+    "leo-sat": "Low Earth Orbit surveillance satellite.",
+    "geo-sat": "Geostationary satellite.",
+    "ground-radar-site": "Ground radar site for tracking satellites.",
+    "ground-optical-site": "Ground optical telescope for tracking satellites."
+};
 function AirUnitForm({ unit, preset }) {
     _s6();
     const update = (0, __TURBOPACK__imported__module__$5b$project$5d2f$src$2f$lib$2f$store$2e$ts__$5b$app$2d$client$5d$__$28$ecmascript$29$__["useStore"])({
         "AirUnitForm.useStore[update]": (s)=>s.updateAirUnit
     }["AirUnitForm.useStore[update]"]);
     const isAir = preset?.type === "air";
+    const tpl = unit.template;
+    const sensors = tpl.sensors || [];
+    const weapons = tpl.weapons || [];
+    // Helper: update a field on the template (sensors, weapons, comms_km, etc.)
+    const updateTemplate = (path, value)=>{
+        const newTpl = {
+            ...tpl
+        };
+        const parts = path.split(".");
+        if (parts.length === 1) {
+            newTpl[parts[0]] = value;
+        } else if (parts.length === 3 && parts[0] === "sensors") {
+            const idx = parseInt(parts[1]);
+            const newSensors = [
+                ...sensors
+            ];
+            newSensors[idx] = {
+                ...newSensors[idx],
+                [parts[2]]: value
+            };
+            newTpl.sensors = newSensors;
+        } else if (parts.length === 3 && parts[0] === "weapons") {
+            const idx = parseInt(parts[1]);
+            const newWeapons = [
+                ...weapons
+            ];
+            newWeapons[idx] = {
+                ...newWeapons[idx],
+                [parts[2]]: value
+            };
+            newTpl.weapons = newWeapons;
+        }
+        update(unit.id, {
+            template: newTpl
+        });
+    };
     return /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
         className: "h-full flex flex-col text-xs",
         children: [
@@ -2102,17 +2154,25 @@ function AirUnitForm({ unit, preset }) {
                     className: "w-3.5 h-3.5"
                 }, void 0, false, {
                     fileName: "[project]/src/components/Editor.tsx",
-                    lineNumber: 492,
+                    lineNumber: 532,
                     columnNumber: 15
                 }, this)
             }, void 0, false, {
                 fileName: "[project]/src/components/Editor.tsx",
-                lineNumber: 489,
+                lineNumber: 529,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
                 className: "flex-1 overflow-y-auto scroll-thin p-3 space-y-4",
                 children: [
+                    PRESET_DESCRIPTIONS[unit.presetKey] && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                        className: "text-[10px] text-[#9aa3b2] bg-[#0f1320] rounded p-2 border border-[#243049]",
+                        children: PRESET_DESCRIPTIONS[unit.presetKey]
+                    }, void 0, false, {
+                        fileName: "[project]/src/components/Editor.tsx",
+                        lineNumber: 537,
+                        columnNumber: 11
+                    }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Group, {
                         label: "Identity",
                         children: [
@@ -2126,12 +2186,12 @@ function AirUnitForm({ unit, preset }) {
                                         })
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Editor.tsx",
-                                    lineNumber: 497,
+                                    lineNumber: 544,
                                     columnNumber: 13
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Editor.tsx",
-                                lineNumber: 496,
+                                lineNumber: 543,
                                 columnNumber: 11
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
@@ -2148,7 +2208,7 @@ function AirUnitForm({ unit, preset }) {
                                             children: "blue"
                                         }, void 0, false, {
                                             fileName: "[project]/src/components/Editor.tsx",
-                                            lineNumber: 501,
+                                            lineNumber: 548,
                                             columnNumber: 15
                                         }, this),
                                         /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("option", {
@@ -2156,24 +2216,24 @@ function AirUnitForm({ unit, preset }) {
                                             children: "red"
                                         }, void 0, false, {
                                             fileName: "[project]/src/components/Editor.tsx",
-                                            lineNumber: 502,
+                                            lineNumber: 549,
                                             columnNumber: 15
                                         }, this)
                                     ]
                                 }, void 0, true, {
                                     fileName: "[project]/src/components/Editor.tsx",
-                                    lineNumber: 500,
+                                    lineNumber: 547,
                                     columnNumber: 13
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Editor.tsx",
-                                lineNumber: 499,
+                                lineNumber: 546,
                                 columnNumber: 11
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/src/components/Editor.tsx",
-                        lineNumber: 495,
+                        lineNumber: 542,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Group, {
@@ -2193,12 +2253,12 @@ function AirUnitForm({ unit, preset }) {
                                         })
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Editor.tsx",
-                                    lineNumber: 509,
+                                    lineNumber: 556,
                                     columnNumber: 13
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Editor.tsx",
-                                lineNumber: 508,
+                                lineNumber: 555,
                                 columnNumber: 11
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
@@ -2215,12 +2275,12 @@ function AirUnitForm({ unit, preset }) {
                                         })
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Editor.tsx",
-                                    lineNumber: 512,
+                                    lineNumber: 559,
                                     columnNumber: 13
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Editor.tsx",
-                                lineNumber: 511,
+                                lineNumber: 558,
                                 columnNumber: 11
                             }, this),
                             isAir && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
@@ -2235,12 +2295,12 @@ function AirUnitForm({ unit, preset }) {
                                         })
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Editor.tsx",
-                                    lineNumber: 516,
+                                    lineNumber: 563,
                                     columnNumber: 15
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Editor.tsx",
-                                lineNumber: 515,
+                                lineNumber: 562,
                                 columnNumber: 13
                             }, this),
                             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
@@ -2254,12 +2314,12 @@ function AirUnitForm({ unit, preset }) {
                                         })
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Editor.tsx",
-                                    lineNumber: 526,
+                                    lineNumber: 573,
                                     columnNumber: 13
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Editor.tsx",
-                                lineNumber: 525,
+                                lineNumber: 572,
                                 columnNumber: 11
                             }, this),
                             isAir && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
@@ -2274,45 +2334,343 @@ function AirUnitForm({ unit, preset }) {
                                         })
                                 }, void 0, false, {
                                     fileName: "[project]/src/components/Editor.tsx",
-                                    lineNumber: 535,
+                                    lineNumber: 582,
                                     columnNumber: 15
                                 }, this)
                             }, void 0, false, {
                                 fileName: "[project]/src/components/Editor.tsx",
-                                lineNumber: 534,
+                                lineNumber: 581,
                                 columnNumber: 13
                             }, this)
                         ]
                     }, void 0, true, {
                         fileName: "[project]/src/components/Editor.tsx",
-                        lineNumber: 507,
+                        lineNumber: 554,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Group, {
-                        label: "Template (read-only)",
+                        label: "Unit Properties",
+                        children: [
+                            /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                label: "HP (hit points)",
+                                children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                    type: "number",
+                                    step: "0.5",
+                                    className: "input-dark w-full",
+                                    value: tpl.hp ?? 1,
+                                    onChange: (e)=>updateTemplate("hp", parseFloat(e.target.value))
+                                }, void 0, false, {
+                                    fileName: "[project]/src/components/Editor.tsx",
+                                    lineNumber: 596,
+                                    columnNumber: 13
+                                }, this)
+                            }, void 0, false, {
+                                fileName: "[project]/src/components/Editor.tsx",
+                                lineNumber: 595,
+                                columnNumber: 11
+                            }, this),
+                            /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                label: "Comms range (km)",
+                                children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                    type: "number",
+                                    className: "input-dark w-full",
+                                    value: tpl.comms_km ?? 0,
+                                    onChange: (e)=>updateTemplate("comms_km", parseFloat(e.target.value))
+                                }, void 0, false, {
+                                    fileName: "[project]/src/components/Editor.tsx",
+                                    lineNumber: 605,
+                                    columnNumber: 13
+                                }, this)
+                            }, void 0, false, {
+                                fileName: "[project]/src/components/Editor.tsx",
+                                lineNumber: 604,
+                                columnNumber: 11
+                            }, this),
+                            /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                label: "Signature (lower = harder to detect)",
+                                children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                    type: "number",
+                                    step: "0.1",
+                                    className: "input-dark w-full",
+                                    value: tpl.signature ?? 1.0,
+                                    onChange: (e)=>updateTemplate("signature", parseFloat(e.target.value))
+                                }, void 0, false, {
+                                    fileName: "[project]/src/components/Editor.tsx",
+                                    lineNumber: 613,
+                                    columnNumber: 13
+                                }, this)
+                            }, void 0, false, {
+                                fileName: "[project]/src/components/Editor.tsx",
+                                lineNumber: 612,
+                                columnNumber: 11
+                            }, this),
+                            isAir && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(__TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["Fragment"], {
+                                children: [
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Fuel (units)",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            step: "50",
+                                            className: "input-dark w-full",
+                                            value: tpl.fuel ?? 1000,
+                                            onChange: (e)=>updateTemplate("fuel", parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 624,
+                                            columnNumber: 17
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 623,
+                                        columnNumber: 15
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Fuel burn per km",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            step: "0.1",
+                                            className: "input-dark w-full",
+                                            value: tpl.burn_per_km ?? 1.0,
+                                            onChange: (e)=>updateTemplate("burn_per_km", parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 633,
+                                            columnNumber: 17
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 632,
+                                        columnNumber: 15
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Climb rate (km/s)",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            step: "0.01",
+                                            className: "input-dark w-full",
+                                            value: tpl.climb_rate ?? 0.05,
+                                            onChange: (e)=>updateTemplate("climb_rate", parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 642,
+                                            columnNumber: 17
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 641,
+                                        columnNumber: 15
+                                    }, this)
+                                ]
+                            }, void 0, true, {
+                                fileName: "[project]/src/components/Editor.tsx",
+                                lineNumber: 622,
+                                columnNumber: 13
+                            }, this)
+                        ]
+                    }, void 0, true, {
+                        fileName: "[project]/src/components/Editor.tsx",
+                        lineNumber: 594,
+                        columnNumber: 9
+                    }, this),
+                    sensors.length > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Group, {
+                        label: "Sensors",
+                        children: sensors.map((s, i)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                className: "border border-[#243049] rounded p-2 space-y-1.5 bg-[#0f1320]",
+                                children: [
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                        className: "text-[10px] text-[#f5b73d] font-semibold",
+                                        children: s.name || `Sensor ${i + 1}`
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 659,
+                                        columnNumber: 17
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Range (km)",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            className: "input-dark w-full",
+                                            value: s.range_km ?? 50,
+                                            onChange: (e)=>updateTemplate(`sensors.${i}.range_km`, parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 661,
+                                            columnNumber: 19
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 660,
+                                        columnNumber: 17
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Detection probability (0-1)",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            step: "0.05",
+                                            min: "0",
+                                            max: "1",
+                                            className: "input-dark w-full",
+                                            value: s.p_detect ?? 0.9,
+                                            onChange: (e)=>updateTemplate(`sensors.${i}.p_detect`, parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 669,
+                                            columnNumber: 19
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 668,
+                                        columnNumber: 17
+                                    }, this),
+                                    s.fov_deg !== undefined && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Field of view (deg)",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            className: "input-dark w-full",
+                                            value: s.fov_deg ?? 360,
+                                            onChange: (e)=>updateTemplate(`sensors.${i}.fov_deg`, parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 681,
+                                            columnNumber: 21
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 680,
+                                        columnNumber: 19
+                                    }, this)
+                                ]
+                            }, i, true, {
+                                fileName: "[project]/src/components/Editor.tsx",
+                                lineNumber: 658,
+                                columnNumber: 15
+                            }, this))
+                    }, void 0, false, {
+                        fileName: "[project]/src/components/Editor.tsx",
+                        lineNumber: 656,
+                        columnNumber: 11
+                    }, this),
+                    weapons.length > 0 && /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Group, {
+                        label: "Weapons",
+                        children: weapons.map((w, i)=>/*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                className: "border border-[#243049] rounded p-2 space-y-1.5 bg-[#0f1320]",
+                                children: [
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
+                                        className: "text-[10px] text-[#f5b73d] font-semibold",
+                                        children: w.name || `Weapon ${i + 1}`
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 699,
+                                        columnNumber: 17
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Range (km)",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            className: "input-dark w-full",
+                                            value: w.range_km ?? 20,
+                                            onChange: (e)=>updateTemplate(`weapons.${i}.range_km`, parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 701,
+                                            columnNumber: 19
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 700,
+                                        columnNumber: 17
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Hit probability (0-1)",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            step: "0.05",
+                                            min: "0",
+                                            max: "1",
+                                            className: "input-dark w-full",
+                                            value: w.pk ?? 0.5,
+                                            onChange: (e)=>updateTemplate(`weapons.${i}.pk`, parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 709,
+                                            columnNumber: 19
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 708,
+                                        columnNumber: 17
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Ammo",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            className: "input-dark w-full",
+                                            value: w.ammo ?? 4,
+                                            onChange: (e)=>updateTemplate(`weapons.${i}.ammo`, parseInt(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 720,
+                                            columnNumber: 19
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 719,
+                                        columnNumber: 17
+                                    }, this),
+                                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Field, {
+                                        label: "Damage",
+                                        children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("input", {
+                                            type: "number",
+                                            step: "0.5",
+                                            className: "input-dark w-full",
+                                            value: w.damage ?? 1,
+                                            onChange: (e)=>updateTemplate(`weapons.${i}.damage`, parseFloat(e.target.value))
+                                        }, void 0, false, {
+                                            fileName: "[project]/src/components/Editor.tsx",
+                                            lineNumber: 728,
+                                            columnNumber: 19
+                                        }, this)
+                                    }, void 0, false, {
+                                        fileName: "[project]/src/components/Editor.tsx",
+                                        lineNumber: 727,
+                                        columnNumber: 17
+                                    }, this)
+                                ]
+                            }, i, true, {
+                                fileName: "[project]/src/components/Editor.tsx",
+                                lineNumber: 698,
+                                columnNumber: 15
+                            }, this))
+                    }, void 0, false, {
+                        fileName: "[project]/src/components/Editor.tsx",
+                        lineNumber: 696,
+                        columnNumber: 11
+                    }, this),
+                    /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])(Group, {
+                        label: "Raw template (advanced)",
                         children: /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("pre", {
-                            className: "text-[10px] font-mono text-[#9aa3b2] bg-[#0f1320] rounded p-2 max-h-48 overflow-y-auto scroll-thin border border-[#243049]",
+                            className: "text-[10px] font-mono text-[#9aa3b2] bg-[#0f1320] rounded p-2 max-h-32 overflow-y-auto scroll-thin border border-[#243049]",
                             children: JSON.stringify(unit.template, null, 2)
                         }, void 0, false, {
                             fileName: "[project]/src/components/Editor.tsx",
-                            lineNumber: 548,
+                            lineNumber: 743,
                             columnNumber: 11
                         }, this)
                     }, void 0, false, {
                         fileName: "[project]/src/components/Editor.tsx",
-                        lineNumber: 547,
+                        lineNumber: 742,
                         columnNumber: 9
                     }, this)
                 ]
             }, void 0, true, {
                 fileName: "[project]/src/components/Editor.tsx",
-                lineNumber: 494,
+                lineNumber: 534,
                 columnNumber: 7
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/src/components/Editor.tsx",
-        lineNumber: 488,
+        lineNumber: 528,
         columnNumber: 5
     }, this);
 }
@@ -2334,7 +2692,7 @@ function Header({ title, subtitle, icon }) {
                 children: icon
             }, void 0, false, {
                 fileName: "[project]/src/components/Editor.tsx",
-                lineNumber: 563,
+                lineNumber: 758,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2345,7 +2703,7 @@ function Header({ title, subtitle, icon }) {
                         children: title
                     }, void 0, false, {
                         fileName: "[project]/src/components/Editor.tsx",
-                        lineNumber: 565,
+                        lineNumber: 760,
                         columnNumber: 9
                     }, this),
                     /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2353,19 +2711,19 @@ function Header({ title, subtitle, icon }) {
                         children: subtitle
                     }, void 0, false, {
                         fileName: "[project]/src/components/Editor.tsx",
-                        lineNumber: 566,
+                        lineNumber: 761,
                         columnNumber: 9
                     }, this)
                 ]
             }, void 0, true, {
                 fileName: "[project]/src/components/Editor.tsx",
-                lineNumber: 564,
+                lineNumber: 759,
                 columnNumber: 7
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/src/components/Editor.tsx",
-        lineNumber: 562,
+        lineNumber: 757,
         columnNumber: 5
     }, this);
 }
@@ -2378,7 +2736,7 @@ function Group({ label, children }) {
                 children: label
             }, void 0, false, {
                 fileName: "[project]/src/components/Editor.tsx",
-                lineNumber: 575,
+                lineNumber: 770,
                 columnNumber: 7
             }, this),
             /*#__PURE__*/ (0, __TURBOPACK__imported__module__$5b$project$5d2f$node_modules$2f$next$2f$dist$2f$compiled$2f$react$2f$jsx$2d$dev$2d$runtime$2e$js__$5b$app$2d$client$5d$__$28$ecmascript$29$__["jsxDEV"])("div", {
@@ -2386,13 +2744,13 @@ function Group({ label, children }) {
                 children: children
             }, void 0, false, {
                 fileName: "[project]/src/components/Editor.tsx",
-                lineNumber: 576,
+                lineNumber: 771,
                 columnNumber: 7
             }, this)
         ]
     }, void 0, true, {
         fileName: "[project]/src/components/Editor.tsx",
-        lineNumber: 574,
+        lineNumber: 769,
         columnNumber: 5
     }, this);
 }
@@ -2406,14 +2764,14 @@ function Field({ label, children }) {
                 children: label
             }, void 0, false, {
                 fileName: "[project]/src/components/Editor.tsx",
-                lineNumber: 584,
+                lineNumber: 779,
                 columnNumber: 7
             }, this),
             children
         ]
     }, void 0, true, {
         fileName: "[project]/src/components/Editor.tsx",
-        lineNumber: 583,
+        lineNumber: 778,
         columnNumber: 5
     }, this);
 }
@@ -2426,12 +2784,12 @@ function EmptyHint({ text }) {
             children: text
         }, void 0, false, {
             fileName: "[project]/src/components/Editor.tsx",
-            lineNumber: 593,
+            lineNumber: 788,
             columnNumber: 7
         }, this)
     }, void 0, false, {
         fileName: "[project]/src/components/Editor.tsx",
-        lineNumber: 592,
+        lineNumber: 787,
         columnNumber: 5
     }, this);
 }
@@ -3318,8 +3676,6 @@ if (typeof globalThis.$RefreshHelpers$ === 'object' && globalThis.$RefreshHelper
 
 
 __turbopack_context__.s([
-    "applySpeedOverride",
-    ()=>applySpeedOverride,
     "buildAirGroundScenario",
     ()=>buildAirGroundScenario,
     "buildSpaceScenario",
@@ -3328,14 +3684,23 @@ __turbopack_context__.s([
 "use client";
 function buildAirGroundScenario(opts) {
     const { name, width, height, end_time, dt, units } = opts;
-    // templates: one per presetKey so the scenario loader can resolve them
+    // Each unit gets its OWN template (keyed by unit id) so that per-unit edits
+    // to sensors, weapons, HP, comms, etc. are all sent to the backend.
     const templates = {};
-    for (const u of units){
-        if (!templates[u.presetKey]) templates[u.presetKey] = u.template;
-    }
     const platforms = units.map((u)=>{
+        const tplKey = `${u.presetKey}__${u.id}`;
+        // Deep-copy the unit's template (which may have been edited by the user)
+        // and apply the speed override if the user changed it.
+        const tpl = JSON.parse(JSON.stringify(u.template));
+        if (u.speed_kms !== undefined) {
+            tpl.max_speed = u.speed_kms;
+        }
+        if (u.altitude_km !== undefined) {
+            tpl.altitude = u.altitude_km;
+        }
+        templates[tplKey] = tpl;
         const spec = {
-            template: u.presetKey,
+            template: tplKey,
             name: u.name,
             side: u.side,
             pos: [
@@ -3350,12 +3715,6 @@ function buildAirGroundScenario(opts) {
                     w[0],
                     w[1]
                 ]);
-        }
-        // override speed if user changed it
-        if (u.speed_kms !== undefined && typeof templates[u.presetKey].max_speed === "number") {
-        // we don't override template max_speed globally because it would affect all units
-        // of that preset; instead override at platform level by giving this unit its own
-        // max_speed via a one-off template copy.
         }
         return spec;
     });
@@ -3427,21 +3786,6 @@ function buildSpaceScenario(opts) {
             })),
         targets: targets ?? []
     };
-}
-function applySpeedOverride(templates, unit) {
-    if (unit.speed_kms === undefined) return unit.presetKey;
-    const base = templates[unit.presetKey];
-    if (!base) return unit.presetKey;
-    const baseSpeed = base.max_speed;
-    if (typeof baseSpeed !== "number" || Math.abs(baseSpeed - unit.speed_kms) < 1e-6) {
-        return unit.presetKey;
-    }
-    const customKey = `${unit.presetKey}__${unit.id}`;
-    templates[customKey] = {
-        ...base,
-        max_speed: unit.speed_kms
-    };
-    return customKey;
 }
 if (typeof globalThis.$RefreshHelpers$ === 'object' && globalThis.$RefreshHelpers !== null) {
     __turbopack_context__.k.registerExports(__turbopack_context__.m, globalThis.$RefreshHelpers$);

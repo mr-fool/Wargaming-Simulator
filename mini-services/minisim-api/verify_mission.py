@@ -60,17 +60,37 @@ def normalize_sequence(seq: list) -> list:
     """
     out = []
     for s in seq:
-        do = s.get("do")
+        do = s.get("do", "")
         if do == "hohmann":
-            alt = float(s["alt_km"])
+            alt = float(s.get("alt_km", 1000))
             out.append({"do": "tangent", "apsis_alt_km": alt,
                         "when": s.get("when", "now"), "at": s.get("at", 0)})
             out.append({"do": "circularize",
                         "when": "apoapsis" if alt > 0 else "periapsis",
                         "at": s.get("at", 0)})
         elif do == "sequence":
-            # No-op marker the user can drop in to label a phase
             continue
+        elif do == "tangent":
+            out.append({"do": "tangent",
+                        "apsis_alt_km": float(s.get("apsis_alt_km", s.get("alt_km", 1000))),
+                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+        elif do == "circularize":
+            out.append({"do": "circularize",
+                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+        elif do == "change_inclination":
+            out.append({"do": "change_inclination",
+                        "inc_deg": float(s.get("inc_deg", 0)),
+                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+        elif do == "burn":
+            out.append({"do": "burn",
+                        "prograde_ms": float(s.get("prograde_ms", 0)),
+                        "when": s.get("when", "now"), "at": s.get("at", 0)})
+        elif do == "rendezvous":
+            out.append({"do": "rendezvous",
+                        "target": s.get("target", ""),
+                        "tof_s": float(s.get("tof_s", 3000)),
+                        "standoff_km": float(s.get("standoff_km", 20)),
+                        "when": s.get("when", "now"), "at": s.get("at", 0)})
         else:
             out.append(s)
     return out

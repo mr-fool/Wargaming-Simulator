@@ -15,14 +15,24 @@ export function buildAirGroundScenario(opts: {
   units: AirUnitEntry[];
 }): Record<string, unknown> {
   const { name, width, height, end_time, dt, units } = opts;
-  // templates: one per presetKey so the scenario loader can resolve them
+  // Each unit gets its OWN template (keyed by unit id) so that per-unit edits
+  // to sensors, weapons, HP, comms, etc. are all sent to the backend.
   const templates: Record<string, Record<string, unknown>> = {};
-  for (const u of units) {
-    if (!templates[u.presetKey]) templates[u.presetKey] = u.template;
-  }
   const platforms = units.map((u) => {
+    const tplKey = `${u.presetKey}__${u.id}`;
+    // Deep-copy the unit's template (which may have been edited by the user)
+    // and apply the speed override if the user changed it.
+    const tpl: Record<string, unknown> = JSON.parse(JSON.stringify(u.template));
+    if (u.speed_kms !== undefined) {
+      tpl.max_speed = u.speed_kms;
+    }
+    if (u.altitude_km !== undefined) {
+      tpl.altitude = u.altitude_km;
+    }
+    templates[tplKey] = tpl;
+
     const spec: Record<string, unknown> = {
-      template: u.presetKey,
+      template: tplKey,
       name: u.name,
       side: u.side,
       pos: [u.pos[0], u.pos[1]] as number[],
@@ -31,12 +41,6 @@ export function buildAirGroundScenario(opts: {
     if (u.heading_deg !== undefined) spec.heading = u.heading_deg;
     if (u.waypoints && u.waypoints.length) {
       spec.waypoints = u.waypoints.map((w) => [w[0], w[1]]);
-    }
-    // override speed if user changed it
-    if (u.speed_kms !== undefined && typeof templates[u.presetKey].max_speed === "number") {
-      // we don't override template max_speed globally because it would affect all units
-      // of that preset; instead override at platform level by giving this unit its own
-      // max_speed via a one-off template copy.
     }
     return spec;
   });
@@ -109,21 +113,4 @@ export function buildSpaceScenario(opts: {
     })),
     targets: targets ?? [],
   };
-}
-
-// Apply per-unit speed override by giving the unit its own template copy.
-export function applySpeedOverride(
-  templates: Record<string, Record<string, unknown>>,
-  unit: AirUnitEntry,
-): string {
-  if (unit.speed_kms === undefined) return unit.presetKey;
-  const base = templates[unit.presetKey];
-  if (!base) return unit.presetKey;
-  const baseSpeed = base.max_speed;
-  if (typeof baseSpeed !== "number" || Math.abs(baseSpeed - unit.speed_kms) < 1e-6) {
-    return unit.presetKey;
-  }
-  const customKey = `${unit.presetKey}__${unit.id}`;
-  templates[customKey] = { ...base, max_speed: unit.speed_kms };
-  return customKey;
 }
