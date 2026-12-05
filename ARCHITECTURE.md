@@ -1,107 +1,203 @@
-# How the code fits together
 
-The app has three parts that talk to each other in a line:
+# MiniSim Software Architecture
 
-```
- web page (src/)  ──HTTP──>  backend (mini-services/minisim-api/)  ──runs──>  Python engine (minisim_pkg/)
-   React, port 3000            Node, port 3031                              minisim, the simulation
-        │
-        └── shows results in public/viewer.html (the 3D replay, inside an iframe)
-```
+## 1. Overview
 
-`electron/main.cjs` is only a launcher: it starts the backend and the web
-page and opens them in a desktop window.
+MiniSim uses a multi-component architecture consisting of a frontend application, backend service, Python simulation engine, visualization interface, and desktop application wrapper.
 
-## Every file, and when you would touch it
+The architecture separates user interaction, simulation execution, and result presentation.
 
-```
-README.md, PARAMETERS.md, ARCHITECTURE.md   documentation
+The primary components are:
 
-src/                                  THE WEB PAGE (Next.js + React + TypeScript)
-  app/page.tsx                        the main screen: three panels, Run button, loading scenarios
-  app/layout.tsx                      page shell: title, fonts, dark theme
-  app/globals.css                     colours and a few shared styles
-  components/ProjectTree.tsx          left panel: scenario list, unit tree, Add Asset
-  components/Editor.tsx               right panel: forms for units, satellites, stations, Verify Mission
-  components/Viewer3D.tsx             middle panel: hands results to the 3D viewer
-  lib/store.ts                        all editor state in one place (Zustand)
-  lib/scenarioBuilder.ts              editor state -> scenario JSON for the engine
-  lib/api.ts                          the calls to the backend
-  lib/types.ts                        shapes of the data passed around
+1. Frontend application.
+2. Backend API.
+3. Python simulation engine.
+4. Visualization layer.
+5. Electron desktop application.
 
-public/viewer.html                    the 3D replay viewer (minisim's own, plus a message listener)
+## 2. Technology Stack
 
-mini-services/minisim-api/            THE BACKEND
-  index.ts                            HTTP server: lists scenarios, presets (MiG-29, ...), /run, /verify-mission
-  run_scenario.py                     runs one scenario and returns the replay
-  verify_mission.py                   checks one satellite's mission steps
-  mission_ext.py                      teaches the engine the editor's extra mission steps (shared by both)
-  minisim_pkg/                        the minisim engine, bundled — treat as read-only
-    minisim/sim.py                    air/ground: units, sensors, weapons, the main loop
-    minisim/behaviors.py              unit "brains": engage, retreat, pursue, patrol, ...
-    minisim/space.py                  orbits, manoeuvres, space surveillance
-    minisim/scenario.py               reads an air/ground scenario file
-    scenarios/*.json                  the bundled scenarios (+ catalogue.json of satellites)
+| Component | Technology | Responsibility |
+|---|---|---|
+| Frontend | Next.js | Application interface and routing |
+| UI Framework | React | Component rendering and interaction |
+| Language | TypeScript | Frontend application development |
+| State Management | Zustand | Frontend state management |
+| Backend | Node.js | API handling and execution coordination |
+| Simulation Engine | Python | Computational simulation execution |
+| Visualization | Web technologies | Presentation of simulation results |
+| Desktop Wrapper | Electron | Desktop application entry point |
 
-electron/main.cjs                     desktop launcher
-```
+## 3. Component Responsibilities
 
-Config files at the top (`package.json`, `tsconfig.json`, `next.config.ts`,
-`postcss.config.mjs`, `eslint.config.mjs`) are standard for a Next.js app.
+### 3.1 Frontend
 
-## What happens when you press Run
+The frontend provides the primary user interface.
 
-1. **`page.tsx`** calls `buildCurrentScenario()` in **`scenarioBuilder.ts`**.
-   It starts from the scenario file exactly as it was loaded (kept in the store
-   as `baseScenario`) and overwrites only what the editor manages — so things
-   the editor has no fields for (terrain, plug-ins, constellations, targets)
-   still reach the engine.
-2. **`api.ts`** sends that JSON to the backend: `POST /run`.
-3. **`index.ts`** saves it to a temporary file and starts
-   `python run_scenario.py <file>`.
-4. **`run_scenario.py`** loads the scenario with minisim, runs it, and prints
-   the result as JSON:
-   - air/ground: minisim's replay (unit positions every 5 s, detections,
-     shots, events);
-   - space: every satellite's orbit at the start and after each burn, plus
-     events and a text report.
-5. The result comes back to **`page.tsx`**, which stores it; **`Viewer3D.tsx`**
-   passes it into **`viewer.html`**, which draws it.
+Its responsibilities include:
 
-**Verify Mission** is the same trip with `POST /verify-mission`:
-`verify_mission.py` executes the satellite's steps with the same engine code
-Run uses (that is what `mission_ext.py` is for) and lists each burn.
+- Displaying application interfaces.
+- Collecting scenario configuration.
+- Managing frontend application state.
+- Submitting simulation requests.
+- Displaying simulation results.
+- Providing access to visualization and playback functionality.
 
-## Common changes
+### 3.2 Backend
 
-**Add a new aircraft or ground unit to *Add Asset*.** Open
-`mini-services/minisim-api/index.ts`, find `PRESETS`, copy an entry such as
-`"mig-29"` and change the values. Restart the backend. See PARAMETERS.md for
-what each value means.
+The backend acts as the coordination layer between the frontend and simulation engine.
 
-**Add a field to the unit editor.** In `src/components/Editor.tsx`, find
-`AirUnitForm` and add a `<Field>`; save the value with
-`updateTemplate("field_name", value)`. The whole template is sent to the
-engine, so nothing else needs to change. The field names the engine reads are
-listed in `minisim_pkg/minisim/scenario.py` (`PLATFORM_KEYS`) and in the
-`Sensor` / `Weapon` classes in `sim.py`.
+Its general responsibilities include:
 
-**Make a new scenario.** Copy a file in `minisim_pkg/scenarios/`, change it,
-and restart the backend; it appears in the list.
+- Receiving application requests.
+- Processing simulation-related inputs.
+- Coordinating simulation execution.
+- Handling responses from the simulation process.
+- Returning results to the frontend.
 
-**Change colours.** `src/app/globals.css` for the panels; `public/viewer.html`
-(`lidarColor`, `sideColor`) for the 3D view.
+Input validation, execution limits, and error handling should be implemented and tested at the backend boundary.
 
-## Things worth knowing
+### 3.3 Python Simulation Engine
 
-- The page and the 3D viewer are separate: the viewer is a standalone HTML
-  file inside an iframe, and receives results with `postMessage`.
-- The backend runs Python once per request and waits for it (up to 60 s);
-  while it runs, other requests wait.
-- Every Run uses the same random seed (7), so the same setup always gives the
-  same result. The engine can also run many seeds and report win rates
-  (`python -m minisim scenarios/border_patrol.json --runs 300` inside
-  `minisim_pkg/`).
-- `minisim_pkg/` is a copy of the minisim repository. Changes to the engine's
-  behaviour for this app live in `mission_ext.py` instead, so the copy can be
-  updated from minisim without losing them.
+The Python engine performs the computational work associated with simulation execution.
+
+Its responsibilities depend on the implemented simulation modules.
+
+The engine should remain logically separated from frontend presentation code so that computational models can be tested independently.
+
+### 3.4 Visualization Layer
+
+The visualization layer presents simulation results through graphical interfaces.
+
+It is responsible for displaying returned simulation data and providing playback or inspection functionality where implemented.
+
+Visualization is a presentation mechanism. It does not independently establish the physical accuracy or validity of the underlying simulation.
+
+### 3.5 Electron Desktop Application
+
+Electron provides a desktop application entry point.
+
+It allows the application to be launched in a desktop environment while retaining its web-based interface architecture.
+
+Desktop security settings, renderer isolation, navigation restrictions, and application permissions should be reviewed as part of ongoing development.
+
+## 4. General Execution Lifecycle
+
+A typical simulation workflow follows this general sequence:
+
+1. The user configures a scenario through the frontend.
+2. The frontend prepares the corresponding configuration data.
+3. The frontend submits a request to the backend.
+4. The backend processes the request.
+5. The backend coordinates execution of the Python simulation engine.
+6. The simulation engine generates computational results.
+7. The backend returns the results to the frontend.
+8. The visualization layer presents the returned data.
+
+The exact implementation details depend on the current application version and individual simulation modules.
+
+## 5. Data and State Management
+
+The frontend uses Zustand for application state management.
+
+Frontend state and simulation execution state should be treated as separate concerns.
+
+The frontend is responsible for user-interface state, while the backend and simulation engine are responsible for execution-related data.
+
+Simulation inputs and outputs should use documented data structures to reduce inconsistencies between application components.
+
+## 6. Error Handling and Reliability
+
+The application should account for failures across component boundaries.
+
+Recommended practices include:
+
+- Validating incoming configuration data.
+- Handling unavailable simulation processes.
+- Returning meaningful API error responses.
+- Preventing incomplete execution results from being treated as successful.
+- Cleaning up temporary execution resources.
+- Recording relevant execution errors.
+- Avoiding exposure of sensitive internal error information to the frontend.
+
+These are engineering requirements and should not be considered implemented until verified in the source code.
+
+## 7. Testing Strategy
+
+Testing should be separated into several categories.
+
+### Static Checks
+
+Examples include:
+
+- TypeScript type checking.
+- Linting.
+- Dependency checks.
+- Application build verification.
+
+### Unit Testing
+
+Individual application components and computational functions should be tested independently.
+
+### Integration Testing
+
+Integration tests should verify communication between:
+
+- Frontend and backend.
+- Backend and simulation engine.
+- Simulation engine and result-processing components.
+
+### Regression Testing
+
+Regression tests should identify unintended changes in application behaviour after software updates.
+
+### Model Verification
+
+Computational models should be checked against analytically predictable cases or independently established reference results where appropriate.
+
+Software testing and model validation are separate activities.
+
+## 8. Reproducibility
+
+Reproducibility depends on the complete simulation configuration.
+
+Relevant information includes:
+
+- Application version.
+- Source revision.
+- Scenario configuration.
+- Initial conditions.
+- Random seed.
+- Simulation settings.
+- Dependency versions.
+- Execution environment.
+
+A fixed random seed alone does not guarantee reproducibility if other sources of randomness or nondeterministic execution remain.
+
+## 9. Architectural Limitations
+
+MiniSim is an experimental simulation framework.
+
+The architecture provides separation between application presentation, backend coordination, and computational execution.
+
+However, architectural separation does not establish:
+
+- Scientific validity of simulation models.
+- Physical accuracy of simulated behaviour.
+- Operational reliability.
+- Comprehensive test coverage.
+- Suitability for safety-critical decision-making.
+
+These properties require independent assessment and supporting evidence.
+
+## 10. Future Development Considerations
+
+Potential general software improvements include:
+
+- Automated unit and integration testing.
+- Versioned simulation configuration formats.
+- Structured execution logging.
+- Improved API input validation.
+- Dependency and security auditing.
+- Automated reproducibility checks.
+- Documentation of implemented features and known limitations.

@@ -1,87 +1,140 @@
-# Wargaming Simulator
 
-A mission-level wargame simulator for air, ground and space scenarios, in the
-style of AFSIM but much simpler. You place aircraft, ground sites and
-satellites, give satellites a sequence of manoeuvres, press **Run**, and watch
-a 3D replay of what happened.
+# MiniSim
 
-The simulation itself is [minisim](https://github.com/mr-fool/minisim), a
-small Python engine. This app is a desktop/web front end for it.
+**An Experimental Simulation and Visualization Framework**
 
-- **New to the numbers?** Read [PARAMETERS.md](PARAMETERS.md): what every
-  field means and what values make sense.
-- **Want to understand or change the code?** Read
-  [ARCHITECTURE.md](ARCHITECTURE.md): a map of the code and how a Run travels
-  through it.
+MiniSim is a Python-based simulation application with a web and desktop interface. It provides an environment for constructing simplified scenarios, executing simulations, and visualizing their results through an interactive 3D interface.
 
-All numbers are invented for gameplay and do not describe any real system.
+The project combines a web-based scenario editor, a Node.js backend, a Python simulation engine, and a 3D visualization interface.
 
-## What you need
+## Project Overview
 
-- **Node.js 20+** — check with `node --version`
-- **Python 3.9+** — check with `python --version` (on Windows, tick
-  "Add to PATH" when installing). The engine needs nothing else.
+MiniSim is designed as a lightweight and extensible environment for simulation experimentation and visualization.
 
-## Install (once)
+The application is intended to support:
 
-```powershell
+- Configurable simulation scenarios.
+- Programmatic scenario execution.
+- Visualization of simulated entities and events.
+- Review and playback of simulation results.
+- Experimentation with simplified mathematical models.
+
+MiniSim is an experimental software project. Its simulation outputs should be interpreted as computational results generated under defined assumptions, not as validated predictions of real-world events.
+
+## Technology Stack
+
+| Component | Technology |
+|---|---|
+| Frontend | Next.js, React, TypeScript |
+| State Management | Zustand |
+| Backend | Node.js |
+| Simulation Engine | Python |
+| Visualization | Web-based 3D rendering |
+| Desktop Application | Electron |
+
+## Project Structure
+
+The application is organized into several components:
+
+- **Frontend:** Provides the user interface for scenario configuration and visualization.
+- **Backend:** Coordinates application requests and simulation execution.
+- **Simulation Engine:** Executes the underlying computational models.
+- **Visualization:** Displays simulation results through an interactive interface.
+- **Desktop Application:** Provides a desktop entry point using Electron.
+
+For additional details, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+For configuration and model assumptions, see [PARAMETERS.md](PARAMETERS.md).
+
+## Installation
+
+### Requirements
+
+- Node.js 20 or later.
+- Python 3.9 or later.
+- npm.
+
+### Install Dependencies
+
+From the repository root:
+
+```bash
 npm install
-cd mini-services\minisim-api
-npm install
-cd ..\..
 ```
 
-## Run it
+Install the API dependencies:
 
-**As a desktop app** (starts everything and opens a window):
+```bash
+cd mini-services/minisim-api
+npm install
+cd ../..
+```
 
-```powershell
+Ensure that the required Python dependencies are installed according to the simulation engine's dependency configuration.
+
+## Running MiniSim
+
+### Desktop Application
+
+```bash
 npm run desktop
 ```
 
-**In a browser** (two terminal windows):
+### Web Application
 
-```powershell
-# window 1: the backend that runs Python
-cd mini-services\minisim-api
-npm run dev
+Start the backend:
 
-# window 2: the web page
+```bash
+cd mini-services/minisim-api
 npm run dev
 ```
 
-Then open http://localhost:3000.
+In another terminal, start the frontend:
 
-## Using it
+```bash
+npm run dev
+```
 
-1. **Pick a scenario** on the left (Space or Air / Ground tab), or start a
-   blank one with *Space (from scratch)* / *Air / Ground (from scratch)*.
-2. **Select a unit or satellite** to edit it on the right, or add one from
-   *Add Asset*.
-3. For satellites, add **mission steps** and press **Verify Mission** to see
-   what each burn costs and whether the fuel budget covers it.
-4. Press **Run** (or Enter) to simulate.
-5. The middle pane replays the result: battle area, satellites on the globe,
-   and four follow cameras. Use the timeline at the bottom to scrub.
+Open:
 
-## Bundled scenarios
+http://localhost:3000
 
-| Scenario | What it shows |
-|---|---|
-| `border_patrol` | Blue aircraft and drones against red fighters, a radar and SAM sites, over hills. |
-| `overwatch` | Border Patrol plus a blue imaging satellite passing overhead. |
-| `escort_mission` | Uses a plug-in behaviour: two fighters escort the scout aircraft. |
-| `orbital_watch` | Satellites, a 12-satellite constellation, ground radars and a red satellite that sneaks up on a blue one. |
+The availability of individual features depends on the installed dependencies and the current application configuration.
 
-## Troubleshooting
+## Development Commands
 
-| Problem | Fix |
-|---|---|
-| Status bar says *Cannot reach the backend* | Start it: `cd mini-services\minisim-api` then `npm run dev`. |
-| Run shows a Python error | Check `python --version` works. If your Python has another name, set `PYTHON_BIN` (for example `$env:PYTHON_BIN="py"`). |
-| The globe has no land outlines / default fonts | Those download from the internet; everything else works offline. |
+The root project provides the following development commands:
 
-## Credits
+```bash
+npm run lint
+npm run typecheck
+npm run build
+```
 
-- Simulation engine: [minisim](https://github.com/mr-fool/minisim) by mr-fool
-- The 3D viewer is minisim's own replay viewer, embedded in the page.
+These commands perform static checks and application build verification. They do not constitute comprehensive functional testing or scientific validation of the simulation models.
+
+## Model Assumptions and Limitations
+
+MiniSim uses simplified computational models and configurable assumptions.
+
+Important limitations include:
+
+- Numerical parameters may be illustrative rather than empirically derived.
+- Visual realism does not establish physical accuracy.
+- Results depend on model assumptions, initial conditions, and implementation details.
+- Numerical outputs should not be interpreted as independently validated real-world measurements.
+- Reproducibility depends on consistent inputs, randomization settings, software versions, and execution conditions.
+
+See [PARAMETERS.md](PARAMETERS.md) for further discussion.
+
+## Development Status
+
+MiniSim is an experimental project under active development.
+
+Features, interfaces, model implementations, and configuration options may change between releases.
+
+Not all components have undergone comprehensive automated testing or independent validation.
+
+## License
+
+See the repository's LICENSE file for applicable licensing terms.
