@@ -50,3 +50,10 @@ FAM | META SEQ | SST SEQ         | RANGE
   2 | 00000022 | 00000001 00000002 00000003 00000004 00000010 00000011 00000012 00000013 OBSOLETE SST
     |          | 00000001 00000002 00000003 00000004 00000010 00000011 00000012 00000013 SST DELETED
     |          | 00000017 00000020 META DELETED
+Time 2026-12-05T09:27:05.7784583Z
+Commit 00000031 568 keys in 32ms 869µs 200ns
+FAM | META SEQ | SST SEQ         | RANGE
+  0 | 00000028 | 00000027 SST    |                                                                             [==========]             | c44bdff4074eecdb-e12ef9d2eb86ceeb (0 MiB, fresh, 319 bytes, 2 entries, 0 tombstones)
+  3 | 00000029 | 00000024 SST    |                                                                       [======]                       | b3d06fbe597468af-c5e2afb5ce54dc0e (0 MiB, fresh, 57 bytes, 2 entries, 2 tombstones)
+  1 | 00000030 | 00000026 SST    | [==================================================================================================] | 002f416cbae412f8-ffedce74f00fc7af (0 MiB, fresh, 321105 bytes, 551 entries, 2 tombstones)
+  2 | 00000031 | 00000025 SST    |                  [===============================================================================]   | 2d4575f993b6f416-f8af990cfad38ae3 (0 MiB, fresh, 63728 bytes, 13 entries, 2 tombstones)
