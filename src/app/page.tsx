@@ -7,7 +7,7 @@ import type { ScenarioSummary, Preset, RunResult } from "@/lib/types";
 import { ProjectTree } from "@/components/ProjectTree";
 import { Editor } from "@/components/Editor";
 import { Viewer3D } from "@/components/Viewer3D";
-import { Play, Loader2, AlertTriangle, Globe, Plane } from "lucide-react";
+import { Play, Loader2, AlertTriangle } from "lucide-react";
 
 export default function Home() {
   const [scenarios, setScenarios] = useState<ScenarioSummary[]>([]);
@@ -292,7 +292,6 @@ export default function Home() {
     return { text: `scenario: ${scenarioName} — press Run (or Enter) to simulate`, color: "text-[#7a8699]" };
   }, [bootError, scenariosLoading, isRunning, runError, runResult, scenarioName]);
 
-  const domainIcon = domain === "space" ? <Globe className="w-3.5 h-3.5" /> : <Plane className="w-3.5 h-3.5" />;
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0b0f1a] text-[#d6dde8] overflow-hidden">
@@ -338,13 +337,6 @@ export default function Home() {
         {/* center: 3D viewer (embedded original minisim Replay) */}
         <main className="relative bg-[#05080f] grid-bg min-h-0">
           <Viewer3D result={runResult} />
-          {/* overlay: domain badge */}
-          <div className="absolute top-2 left-2 flex items-center gap-2 text-[10px] text-[#7a8699] bg-[#0b0f1a]/80 px-2 py-1 rounded border border-[#243049] pointer-events-none">
-            <span className="text-[#f5b73d]">{domainIcon}</span>
-            <span className="uppercase tracking-wider">{domain}</span>
-            <span>·</span>
-            <span>{scenarioName}</span>
-          </div>
           {/* running overlay */}
           {isRunning && (
             <div className="absolute inset-0 bg-[#0b0f1a]/60 flex items-center justify-center pointer-events-none">

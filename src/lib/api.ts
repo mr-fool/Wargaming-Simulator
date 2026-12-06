@@ -34,7 +34,10 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     } catch {
       /* not JSON */
     }
-    throw new Error(`${r.status}: ${msg.slice(-300).replace(/\s+/g, " ").trim() || "(empty response)"}`);
+    // A Python traceback ends with the line that matters ("ValueError: ...").
+    const lines = msg.split("\n").map((l) => l.trim()).filter(Boolean);
+    const last = lines.length ? lines[lines.length - 1] : "(empty response)";
+    throw new Error(last.length > 300 ? last.slice(0, 300) + "…" : last);
   }
   return r.json();
 }

@@ -62,3 +62,4 @@ mini-services/minisim-api/runs/
 # Bundled minisim git history (not needed)
 mini-services/minisim-api/minisim_pkg/.git/
 satellites-in-battle.patch
+low-inclination-and-overlap.patch

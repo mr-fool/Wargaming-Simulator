@@ -23,7 +23,49 @@ from minisim import adaptors
 from minisim.space import load_space, report as space_report
 
 
+def fit_overhead_orbits(scn: dict) -> dict:
+    """minisim's overhead model flies each satellite with "pass_at_s" directly
+    over the map centre. A satellite whose inclination is lower than the
+    centre's latitude can never get there, and the engine raises
+    "inclination too low to reach that latitude". For those, build an orbit
+    that passes as close as the inclination allows (the furthest north or
+    south point of the orbit, at the map centre's longitude) at that time."""
+    import math
+    from minisim.space import circular_through, ground_eci, MU, Orbit
+    space = scn.get("space")
+    if not space:
+        return scn
+    lat0, lon0 = space["origin"]["lat"], space["origin"]["lon"]
+    sats = []
+    for sat in space.get("satellites", []):
+        o = sat.get("orbit", {})
+        if "pass_at_s" not in o:
+            sats.append(sat)
+            continue
+        inc = float(o.get("inc_deg", 0))
+        reach = inc if inc <= 90 else 180 - inc          # highest latitude reached
+        if abs(lat0) <= reach:
+            sats.append(sat)
+            continue
+        t = float(o["pass_at_s"])
+        lat = math.copysign(max(reach - 1e-6, 0.0), lat0)
+        point = ground_eci(lat, lon0, t, float(o["alt_km"]))
+        if reach < 1e-6:                                 # equatorial orbit
+            r = math.sqrt(sum(c * c for c in point))
+            orbit = Orbit(r, 0.0, 0.0, 0.0, 0.0, math.atan2(point[1], point[0]), t)
+        else:
+            orbit = circular_through(point, t, inc)
+        n = math.sqrt(MU / orbit.a ** 3)
+        m_at_zero = (orbit.m0 - n * t) % (2 * math.pi)   # elements below are at epoch 0
+        sats.append(dict(sat, orbit={
+            "a_km": orbit.a, "e": 0.0, "inc_deg": inc,
+            "raan_deg": math.degrees(orbit.raan), "argp_deg": 0.0,
+            "m_deg": math.degrees(m_at_zero)}))
+    return dict(scn, space=dict(space, satellites=sats))
+
+
 def run_airground(scn: dict, seed):
+    scn = fit_overhead_orbits(scn)
     """Write scenario to a temp file, load it with the real minisim loader,
     attach a Replay observer, run, return the replay data."""
     # Write next to the bundled scenarios so relative "plugins" paths resolve.
