@@ -1,7 +1,7 @@
 "use client";
 import { useStore } from "@/lib/store";
 import { api } from "@/lib/api";
-import { buildCurrentScenario } from "@/lib/scenarioBuilder";
+import { buildCurrentSpaceScenario, defaultPassTime } from "@/lib/scenarioBuilder";
 import type { Preset, VerifyResult } from "@/lib/types";
 import { useMemo, useState } from "react";
 import { CheckCircle2, XCircle, Plus, Trash2, Gauge, Rocket } from "lucide-react";
@@ -36,6 +36,8 @@ function SpaceObjectForm({
   preset?: Preset;
 }) {
   const update = useStore((s) => s.updateSpaceObject);
+  // Position in the list sets the default pass time over a battle (5 min, 10 min, ...).
+  const satIndex = useStore((s) => s.spaceObjects.findIndex((o) => o.id === obj.id));
   const verifyResults = useStore((s) => s.verifyResults);
   const setVerifyResult = useStore((s) => s.setVerifyResult);
   const verify = verifyResults[obj.id];
@@ -50,8 +52,7 @@ function SpaceObjectForm({
     try {
       // Send the whole scenario so Verify runs the same engine steps as Run,
       // with every other object (rendezvous targets included) in place.
-      const scenario = buildCurrentScenario();
-      if (scenario.domain !== "space") throw new Error("Verify Mission needs a space scenario");
+      const scenario = buildCurrentSpaceScenario();
       const res = await api.verifyMission({ scenario, object: obj.name });
       setVerifyResult(obj.id, res);
     } catch (e: unknown) {
@@ -149,6 +150,25 @@ function SpaceObjectForm({
               }
             />
           </Field>
+          <Field label="Passes over the battle at (s)">
+            <input
+              type="number"
+              className="input-dark w-full"
+              placeholder={`auto: ${defaultPassTime(Math.max(0, satIndex))} s`}
+              value={typeof orbit.pass_at_s === "number" ? orbit.pass_at_s : ""}
+              onChange={(e) => {
+                const v = e.target.value === "" ? undefined : parseFloat(e.target.value);
+                const next = { ...orbit };
+                if (v === undefined || Number.isNaN(v)) delete next.pass_at_s;
+                else next.pass_at_s = v;
+                update(obj.id, { orbit: next });
+              }}
+            />
+          </Field>
+          <div className="text-[10px] text-[#7a8699] -mt-1">
+            Used when the scenario also has aircraft or ground units: the satellite is placed on an
+            orbit that flies over the battle at this time (RAAN and anomaly are then not used).
+          </div>
           </>
           )}
         </Group>

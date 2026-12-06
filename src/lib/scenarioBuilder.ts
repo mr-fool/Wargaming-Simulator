@@ -26,6 +26,41 @@ const DEFAULT_SPACE_SETTINGS = {
   avoid_dv_kms: 0.001,
 };
 
+/** Default time a battle satellite passes overhead: 5 min, 10 min, 15 min, ... */
+export const defaultPassTime = (index: number) => 300 * (index + 1);
+
+/**
+ * Satellites in an air/ground battle use minisim's "overhead" model: each one
+ * is put on an orbit that passes over the centre of the map at `pass_at_s`
+ * (see minisim_pkg/minisim/overhead.py). While it is high enough above an
+ * enemy unit it can detect it, and the track goes to every friendly unit
+ * with comms.
+ */
+function overheadSatellite(o: SpaceObjectEntry, index: number): Record<string, unknown> {
+  const orbit = o.orbit;
+  const firstSensor = (o.sensors?.[0] ?? {}) as Record<string, unknown>;
+  const spec = (o.spec?.sensor ?? {}) as Record<string, unknown>;
+  return {
+    name: o.name,
+    side: o.side,
+    orbit:
+      orbit.alt_km !== undefined
+        ? {
+            alt_km: orbit.alt_km,
+            inc_deg: orbit.inc_deg ?? 0,
+            pass_at_s: typeof orbit.pass_at_s === "number" ? orbit.pass_at_s : defaultPassTime(index),
+          }
+        : clone(orbit), // TLE / elements: used as given
+    sensor: {
+      min_elev_deg: o.payload?.min_elev_deg ?? 30,
+      domains: ["ground"],
+      p_detect: (firstSensor.p_detect as number | undefined) ?? 0.8,
+      scan_s: 10,
+      ...spec,
+    },
+  };
+}
+
 export function buildAirGroundScenario(opts: {
   name: string;
   width: number;
@@ -33,6 +68,7 @@ export function buildAirGroundScenario(opts: {
   end_time: number;
   dt: number;
   units: AirUnitEntry[];
+  satellites?: SpaceObjectEntry[];
   base?: Record<string, unknown> | null;
 }): Record<string, unknown> {
   const { name, width, height, end_time, dt, units } = opts;
@@ -62,6 +98,18 @@ export function buildAirGroundScenario(opts: {
     if (u.waypoints && u.waypoints.length) spec.waypoints = clone(u.waypoints);
     return spec;
   });
+
+  // Satellites added in the Space tab fly over the battle, alongside any the
+  // scenario file already has (overwatch's "Argus", for example).
+  const sats = opts.satellites ?? [];
+  if (sats.length) {
+    const fileSpace = (base.space ?? {}) as { origin?: unknown; satellites?: unknown[] };
+    base.space = {
+      ...fileSpace,
+      origin: fileSpace.origin ?? { lat: 35, lon: 45 },
+      satellites: [...(fileSpace.satellites ?? []), ...sats.map(overheadSatellite)],
+    };
+  }
 
   return {
     ...base,
@@ -126,25 +174,41 @@ export function buildSpaceScenario(opts: {
   return out;
 }
 
-/** The scenario as it stands in the editor right now. */
+/** The space part of the editor state as a space scenario (used by Verify Mission). */
+export function buildCurrentSpaceScenario(): Record<string, unknown> {
+  const s = useStore.getState();
+  return buildSpaceScenario({
+    name: s.scenarioTitle || s.scenarioName,
+    end_time: s.domain === "space" ? s.end_time : 7200,
+    dt: s.domain === "space" ? s.dt : 10,
+    objects: s.spaceObjects,
+    stations: s.spaceStations,
+    base: s.baseScenario?.domain === "space" ? s.baseScenario : null,
+  });
+}
+
+/**
+ * The scenario as it stands in the editor right now.
+ *
+ * What gets simulated depends on what has been added, not on which tab is
+ * open: if there are any aircraft or ground units, it is a battle, and any
+ * satellites fly over it. With only satellites and stations, it is a space
+ * scenario.
+ */
 export function buildCurrentScenario(): Record<string, unknown> {
   const s = useStore.getState();
-  return s.domain === "space"
-    ? buildSpaceScenario({
-        name: s.scenarioTitle || s.scenarioName,
-        end_time: s.end_time,
-        dt: s.dt,
-        objects: s.spaceObjects,
-        stations: s.spaceStations,
-        base: s.baseScenario,
-      })
-    : buildAirGroundScenario({
-        name: s.scenarioTitle || s.scenarioName,
-        width: s.worldWidth,
-        height: s.worldHeight,
-        end_time: s.end_time,
-        dt: s.dt,
-        units: s.airUnits,
-        base: s.baseScenario,
-      });
+  const battle =
+    s.airUnits.length > 0 ||
+    (s.spaceObjects.length === 0 && s.spaceStations.length === 0 && s.domain === "air-ground");
+  if (!battle) return buildCurrentSpaceScenario();
+  return buildAirGroundScenario({
+    name: s.scenarioTitle || s.scenarioName,
+    width: s.worldWidth,
+    height: s.worldHeight,
+    end_time: s.domain === "space" ? 3600 : s.end_time,
+    dt: s.domain === "space" ? 2 : s.dt,
+    units: s.airUnits,
+    satellites: s.spaceObjects,
+    base: s.baseScenario?.domain === "space" ? null : s.baseScenario,
+  });
 }

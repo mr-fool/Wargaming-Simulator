@@ -122,6 +122,17 @@ Example: select a blue fighter and lower **Signature** from `1.0` to `0.5`. Red'
 6. Press **Verify Mission**. It lists every burn, what it costs, and PASS/FAIL against the budget. Fix any failing step before running.
 7. Press **Run** and watch the satellites on the globe.
 
+The globe is shown whenever the run includes satellites, including air/ground battles with satellites (see below).
+
+### Adding satellites to a battle
+
+1. Set up the battle on the **Air / Ground** tab.
+2. Switch to the **Space** tab and add a satellite (`leo-sat`). Set its side, altitude and inclination.
+3. Set **Passes over the battle at (s)** to when it should fly over. Leave it empty for 5 minutes (10 for the second satellite, and so on). Make sure the battle is still going at that time; a battle that ends after one minute never sees a satellite that passes at five.
+4. Press **Run**. The globe appears beside the battle area and shows the satellite's pass.
+
+**What Run simulates:** if you have added any aircraft or ground units, Run simulates a battle with your satellites flying over it, whichever tab is open. With only satellites and ground stations, it simulates space only (orbits, mission steps and space surveillance). Ground stations are not used in a battle.
+
 ### What the editor cannot set yet
 
 Some settings exist only in the scenario files: waypoints, weapon speed and reload time, sensor scan interval, unit behaviours, terrain, constellations, ground targets and conjunction settings. To change them, edit the JSON file in `mini-services/minisim-api/minisim_pkg/scenarios/`, restart the backend, and reload the scenario. The application passes these settings to the engine unchanged.

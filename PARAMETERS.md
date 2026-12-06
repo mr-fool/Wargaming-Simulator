@@ -180,6 +180,14 @@ Source: `Orbit.from_spec()` and `_object()` in `mini-services/minisim-api/minisi
 | Auto-avoid conjunctions | `avoid` | true/false | false | — | Looks 3000 s ahead every 300 s; if a non-friendly object will pass within 2 km, makes a 1 m/s dodge burn. |
 | Payload | `payload` | `{type, min_elev_deg}` | none | `{"type": "isr", "min_elev_deg": 15}` | Any payload makes the satellite count in the ground-coverage report. The engine does not use `type`. |
 
+**Satellites in a battle.** If the scenario also has aircraft or ground units, the satellites fly over the battle instead of running a separate space simulation (`overhead.py`; built by `overheadSatellite()` in `src/lib/scenarioBuilder.ts`):
+
+| Label | Key | Unit | Default | What it does |
+|---|---|---|---|---|
+| Passes over the battle at | `orbit.pass_at_s` | s | 300 × the satellite's position in the list (5 min, 10 min, …) | Puts the satellite on an orbit that passes over the centre of the map at this time. Altitude and inclination are used; RAAN and anomaly are not. |
+
+While the satellite is at least the payload's minimum elevation above an enemy **ground** unit (default 30° without a payload), it can detect it each 10-second scan with the sensor's detection probability (default 0.8). Each detection is passed to every friendly unit that has comms. Satellites do not detect aircraft, and mission steps are not used in a battle. The map centre is placed at latitude 35, longitude 45 unless the scenario file sets `space.origin`.
+
 Time for one orbit: 400 km ≈ 93 min, 800 km ≈ 101 min, 1200 km ≈ 109 min, 35786 km ≈ 24 h.
 
 ### 4.4 Satellite mission steps
