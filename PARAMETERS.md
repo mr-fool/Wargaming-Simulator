@@ -1,6 +1,6 @@
 # Parameters and Configuration
 
-This document covers **general application/runtime configuration and data-documentation conventions**. It is not a catalogue of domain-model, tactical, weapon, targeting, or sensor parameters.
+This document covers Wargaming Simulator's runtime configuration (sections 1–3), the parameters you set in the editor to build a scenario (section 4), and conventions for documenting fields (sections 5 onward).
 
 The guiding rule is simple: document only what the current implementation defines. A UI label is not enough to establish a field's type, unit, default, valid range, or behaviour.
 
@@ -86,7 +86,149 @@ The backend writes the request body to a temporary JSON file, runs `<PYTHON_BIN>
 
 The process runs synchronously, so the backend handles one request at a time while Python is running.
 
-## 4. General field documentation standard
+## 4. Scenario parameters (editor fields)
+
+This section explains every field in the editor: what it does, its key and unit in the scenario data, the engine's default, and a starting value. Use it to set up scenarios.
+
+**How to read the tables**
+
+- **Key** is the name in the scenario JSON. **Unit** comes from the engine's field names and code comments (`_km`, `_s`, `_deg`, "km/s").
+- **Engine default** is what the engine uses when the key is missing (source given for each table). Units added from *Add Asset* do not use these defaults: they start with the preset's values.
+- **Starting values** are the values in the bundled presets (`PRESETS` in `mini-services/minisim-api/index.ts`) and example scenarios. They are illustrative gameplay values, not real-world specifications. Begin with them and change one value at a time.
+- **Validation:** neither the frontend nor the backend checks these values. The engine accepts any number; where it clamps or rejects a value, the table says so. Probabilities above 1 behave like 1, and below 0 like 0 (they are compared with a random number between 0 and 1).
+
+### 4.1 Scenario settings
+
+| Setting | Key | Unit | Default | Starting values | What it does |
+|---|---|---|---|---|---|
+| Map size | `world.width`, `world.height` | km | 300 × 200 | 300 × 200 | Size of the map. Units cannot move outside it. |
+| Time step | `dt` | s | 2 (air/ground), 10 (space) | same | How often the simulation updates. Smaller is slower to run. |
+| Duration | `end_time` | s | 3600 (air/ground), 7200 (space) | same | When the run stops if no side has won. |
+
+Defaults: `Simulation.__init__` in `sim.py`; blank-scenario values in `src/app/page.tsx` (`newScenario`). These settings are taken from the loaded scenario and are not shown in the editor.
+
+**How a run ends (air/ground):** the run stops as soon as only one side has units with weapons left (that side wins), or neither does (draw). At `end_time`, the side with fewer losses wins. Source: `Simulation.winner()` in `sim.py`.
+
+### 4.2 Air and ground units
+
+Source: `Platform.__init__`, `Sensor` and `Weapon` in `mini-services/minisim-api/minisim_pkg/minisim/sim.py`.
+
+**Identity and position**
+
+| Label | Key | Unit | Engine default | Starting values | What it does |
+|---|---|---|---|---|---|
+| Callsign | `name` | — | required | — | Unit name. Must be unique: a duplicate stops the run with `duplicate platform name`. |
+| Side | `side` | — | required | `blue` / `red` | Which side the unit fights for. |
+| X, Y | `pos` | km | (0, 0) | blue X 15–40, red X 225–280 (bundled) | Starting position. Movement is clamped to the map. |
+| Altitude | `altitude` | km | none (ground level) | drones 0.5–0.6 · jammer 7 · fighters 9–10 · scout 10 | Cruise height for air units. Ignored for ground units. Air units never fly lower than 0.15 km above the ground (`CLEARANCE_KM`). |
+| Heading | `heading` | degrees, 0 = +X, counter-clockwise | 0 | 0 faces +X, 180 faces −X | Initial facing. Only affects sensors with a field of view below 360°, until the unit first moves. Applied by `run_scenario.py`. |
+| Speed | `max_speed` | km/s | 0 (cannot move) | drones 0.05–0.06 · jammer 0.12 · scout 0.15 · fighters 0.28–0.30 | Top speed over the ground. |
+| Climb rate | `climb_rate` | km/s | 0.05 | 0.02–0.09 | How fast it changes altitude. |
+
+**Unit properties**
+
+| Label | Key | Unit | Engine default | Starting values | What it does |
+|---|---|---|---|---|---|
+| HP | `hp` | hit points | 1 | aircraft 1 · ground sites 1–2 | Destroyed at 0. Below 30% of starting HP, the unit returns home. |
+| Comms range | `comms_km` | km | 0 (no data link) | drones 80–100 · fighters 150–160 · ground 200 · relay 400 | Friendly units within the *smaller* of their two comms ranges share what they detect. |
+| Signature | `signature` | multiplier | 1.0 | drones 0.45–0.5 · SAM 0.6 · fighters 0.9–1.0 · scout 1.3 | Enemy sensors detect the unit at `sensor range × signature`. |
+| Fuel | `fuel` | fuel units | none (unlimited) | 500–1200 | Tank size. An aircraft that runs out is lost. |
+| Fuel burn per km | `burn_per_km` | fuel units per km | 0 | 0.3–1.0 | Fuel used per km flown. Approximate range = `fuel ÷ burn_per_km`. |
+
+**Sensors** (each unit can have several)
+
+| Label | Key | Unit | Engine default | Starting values | What it does |
+|---|---|---|---|---|---|
+| Range | `range_km` | km | 50 | seekers 25–30 · nose radar 70–80 · ground radar 110 · scout 140 | Detection range against a target with signature 1. Reduced by enemy jammers. |
+| Detection probability | `p_detect` | 0–1 | 0.9 | 0.7–0.9 | Chance per scan of detecting a target in range. |
+| Field of view | `fov_deg` | degrees | 360 | nose radar 120 · drone cameras 90 · ground 360 | Width of the cone the sensor covers, centred on the unit's heading. |
+| *(file only)* Scan interval | `scan_s` | s | 4 | 4–6 | Time between scans. |
+
+**Weapons** (each unit can have several)
+
+| Label | Key | Unit | Engine default | Starting values | What it does |
+|---|---|---|---|---|---|
+| Range | `range_km` | km | 20 | air-to-air 35–40 · air-to-ground 25–28 · SAM 40 | Maximum firing distance. |
+| Hit probability | `pk` | 0–1 | 0.5 | 0.45–0.7 | Chance one shot hits. |
+| Ammo | `ammo` | shots | 4 | 2–6 | Shots carried. A unit with no ammo returns home. |
+| Damage | `damage` | hit points | 1 | 1 (air-to-air) · 2 (air-to-ground) | HP removed by a hit. |
+| *(file only)* Weapon speed | `speed_kms` | km/s | 1.0 | — | Sets time of flight (`distance ÷ speed`). |
+| *(file only)* Reload | `reload_s` | s | 10 | — | Time between shots. |
+
+A weapon fires only at targets detected in the last 10 seconds (`FRESH_S` in `behaviors.py`).
+
+**How the values interact**
+
+- **Detection range** = sensor range × target signature × jamming factor. Example: a 110 km radar detects a signature-0.5 drone at 55 km.
+- **Radar horizon:** a target hides below the curve of the Earth. Two units can only see each other within `130 × (√(h₁ + 0.03) + √(h₂ + 0.03))` km, with heights in km and 0.03 km of antenna height added to each end (`HORIZON_K`, `MAST_KM`). For a ground radar this is about 78 km against a target at 0.15 km, 117 km at 0.5 km and 413 km at 9 km. Source: `sim.py`.
+- **Hits needed** = HP ÷ weapon damage.
+- **When aircraft return home:** out of ammo, below 30% HP, or when the fuel left is about what is needed to fly home plus a 30% margin. Source: `Retreat` in `behaviors.py`, `Platform.bingo()` in `sim.py`.
+
+### 4.3 Satellites
+
+Source: `Orbit.from_spec()` and `_object()` in `mini-services/minisim-api/minisim_pkg/minisim/space.py`.
+
+| Label | Key | Unit | Engine default | Starting values | What it does |
+|---|---|---|---|---|---|
+| Name, Side | `name`, `side` | — | side `none` | — | Name and side (`blue`, `red` or `none`). |
+| Altitude | `orbit.alt_km` | km | required for a circular orbit | 400–1400 (low orbit) · 35786 (geostationary) | Height of a circular orbit. An orbit dipping below 120 km counts as re-entered and the object is lost (`ATMOSPHERE_KM`). |
+| Inclination | `orbit.inc_deg` | degrees | 0 | 53–65 (bundled) · 0 (geostationary) | Tilt against the equator. 0 = equatorial, 90 = polar. |
+| RAAN | `orbit.raan_deg` | degrees | 0 | 0–360 | Rotates the orbit's plane around the Earth's axis. Use different values to put satellites in different planes. |
+| Anomaly u | `orbit.u_deg` | degrees | 0 | 0–360 | Starting position along the orbit. At 800 km, 1° ≈ 125 km. |
+| Δv budget | `dv_kms` | km/s | 0 (cannot manoeuvre) | 0.05 (`leo-sat`) · 0.5 (`geo-sat`) · 1.0 (Prowler in `orbital_watch`) | Fuel, as total change of speed. Each manoeuvre spends some; a burn that exceeds what is left is aborted. |
+| Signature | `signature` | multiplier | 1.0 | 1.0–1.2 | Scales the range at which sensors detect it. |
+| Auto-avoid conjunctions | `avoid` | true/false | false | — | Looks 3000 s ahead every 300 s; if a non-friendly object will pass within 2 km, makes a 1 m/s dodge burn. |
+| Payload | `payload` | `{type, min_elev_deg}` | none | `{"type": "isr", "min_elev_deg": 15}` | Any payload makes the satellite count in the ground-coverage report. The engine does not use `type`. |
+
+Time for one orbit: 400 km ≈ 93 min, 800 km ≈ 101 min, 1200 km ≈ 109 min, 35786 km ≈ 24 h.
+
+### 4.4 Satellite mission steps
+
+Each step runs at or after **at** (`at`, seconds from the start). **Then wait for** (`when`) delays it further until the satellite reaches a point on its orbit: `apoapsis` (highest), `periapsis` (lowest), `ascending_node` or `descending_node` (crossing the equator going north or south). Default `now`. Source: `mission_ext.py`; maths in `plan_mission()` and `SpaceSim._execute()` in `space.py`.
+
+| Step | Key (`do`) | Parameter key | Unit | What it does |
+|---|---|---|---|---|
+| Hohmann | `hohmann` | `alt_km` | km | Moves a circular orbit to a new altitude with two burns half an orbit apart. Works upward and downward. |
+| Tangent | `tangent` | `apsis_alt_km` | km | One burn that raises or lowers the opposite side of the orbit. Follow with Circularize. |
+| Circularize | `circularize` | — | — | Makes the orbit round at the current height. Set **then wait for** to apoapsis (after raising) or periapsis (after lowering). |
+| Change Inclination | `change_inclination` | `inc_deg` | degrees | Tilts the orbit. Cheapest at a node, which is the default when added from the editor. |
+| Prograde Burn | `burn` | `prograde_ms` | m/s | Speeds up (positive) or slows down (negative) along the direction of travel. |
+| Rendezvous | `rendezvous` | `target` (+ `tof_s` s, `standoff_km` km) | — | Flies to another object and matches its orbit `standoff_km` behind it, arriving after `tof_s`. Defaults 3000 s and 20 km. |
+| Sequence Marker | `sequence` | — | — | A label only. |
+
+**Typical costs** (computed with the engine; circular orbits at 53° inclination):
+
+| Manoeuvre | Δv |
+|---|---|
+| Raise 800 → 1200 km | 0.199 km/s |
+| Lower 800 → 400 km | 0.217 km/s |
+| Raise 800 → 2000 km | 0.553 km/s |
+| Change inclination by 1° / 5° / 10° (at 800 km) | 0.130 / 0.650 / 1.299 km/s |
+| Rendezvous in `orbital_watch` (Prowler → Sentinel) | 0.297 km/s |
+
+Changing inclination is expensive. Always press **Verify Mission** to see the exact cost and whether the budget covers it.
+
+### 4.5 Ground stations (space scenarios)
+
+| Label | Key | Unit | Engine default | Starting values | What it does |
+|---|---|---|---|---|---|
+| Name, Side | `name`, `side` | — | — | — | Station name and side. |
+| Latitude | `lat` | degrees (−90 to 90) | required | — | Location. |
+| Longitude | `lon` | degrees (−180 to 180) | required | — | Location. |
+| *(file only)* Sensor range | `sensors[].range_km` | km | 3000 | radar 3500 · optical 40000 | How far the station can see. |
+| *(file only)* Minimum elevation | `sensors[].min_elev_deg` | degrees | 10 | 10–15 | Cannot see objects lower than this above the horizon. |
+| *(file only)* Position error | `sensors[].sigma_km` | km | 0.1 | 0.05–0.1 | Measurement noise. |
+| *(file only)* Detection probability | `sensors[].p_detect` | 0–1 | 0.9 | 0.7–0.9 | Chance per scan. |
+
+Source: `SpaceSensor` in `space.py`. Optical sensors only work when the station is in darkness and the target is in sunlight.
+
+### 4.6 Settings that exist only in scenario files
+
+Waypoints (`waypoints`, list of `[x, y]` or `[x, y, altitude]` in km), unit behaviours (`behaviors`), jammers (`jammers`), turnaround time (`turnaround_s`), terrain hills, constellations, ground targets, comms links, and space settings (`settings`: `conjunction_km` 10, `collision_km` 0.1, `debris_per_object` 8, `avoid_km` 2, `avoid_dv_kms` 0.001). Edit them in the JSON files in `mini-services/minisim-api/minisim_pkg/scenarios/`. The editor passes them to the engine unchanged.
+
+Note: a `geran-4` or `wasp` added from *Add Asset* has no waypoints, so it stays where it is until it detects a target.
+
+## 5. General field documentation standard
 
 For each user-facing application field that is safe and appropriate to document, use this template:
 
@@ -106,7 +248,7 @@ For each user-facing application field that is safe and appropriate to document,
 
 Do not fill in a value merely to make the table look complete. Use “not defined in code” or “not verified” when appropriate.
 
-## 5. Types, units, and defaults
+## 6. Types, units, and defaults
 
 ### Numeric values
 
@@ -132,7 +274,7 @@ State the actual default. Do not assume an omitted boolean is equivalent to `fal
 
 Document the expected shape, whether an empty collection is accepted, and whether nested properties are required. Use the schema or validation code as the source of truth.
 
-## 6. Validation and error handling
+## 7. Validation and error handling
 
 **Current state:** the backend does not validate request bodies. It passes them unchanged to Python, and validation happens only where the Python engine rejects bad input (reported as a `500` with Python's error text). The frontend shows the last part of that message. There are no automated tests in the repository yet.
 
@@ -145,7 +287,7 @@ Document validation at the layer where it occurs:
 
 For each validation rule, record the source file and test that verifies it, if one exists.
 
-## 7. Recommended configuration table for future additions
+## 8. Recommended configuration table for future additions
 
 Use this format when adding a verified general application setting:
 
@@ -154,7 +296,7 @@ Use this format when adding a verified general application setting:
 | `PYTHON_BIN` | String | `python` (Windows), `python3` (macOS/Linux) | N/A | Executable name or path; not validated | Python executable used by the backend integration | `mini-services/minisim-api/index.ts` (`PYTHON_BIN`) |
 | `NEXT_PUBLIC_API_BASE` | String | `http://localhost:3031` | N/A | URL; not validated | Backend address used by the frontend | `src/lib/api.ts` (`BASE`) |
 
-## 8. Keeping this document accurate
+## 9. Keeping this document accurate
 
 Before adding a parameter:
 

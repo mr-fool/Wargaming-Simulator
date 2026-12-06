@@ -1,8 +1,10 @@
-# MiniSim
+# Wargaming Simulator
 
-MiniSim is a desktop/web application with a browser-based interface and a Python simulation engine. The repository includes a Next.js/TypeScript frontend, an Electron desktop wrapper, and a separate backend service that launches the Python engine.
+Wargaming Simulator is a desktop/web application with a browser-based interface and a Python simulation engine. The repository includes a Next.js/TypeScript frontend, an Electron desktop wrapper, and a separate backend service that launches the Python engine.
 
-> **Scope and limitations:** MiniSim is an experimental, simplified simulation project. Its output should be treated as illustrative software output, not as validated real-world analysis or operational guidance. Do not use it to make real-world safety, security, or operational decisions.
+The simulation engine is [minisim](https://github.com/mr-fool/minisim), bundled in `mini-services/minisim-api/minisim_pkg/`. That is why some folder and file names contain `minisim`.
+
+> **Scope and limitations:** Wargaming Simulator is an experimental, simplified simulation project. Its output should be treated as illustrative software output, not as validated real-world analysis or operational guidance. Do not use it to make real-world safety, security, or operational decisions.
 
 ## Contents
 
@@ -88,15 +90,41 @@ The backend listens on `http://localhost:3031`. Keep both development processes 
 
 ## Application workflow
 
-At a high level, the application workflow is:
+The screen has three panels: the **project tree** on the left (scenarios, units, *Add Asset*), the **viewer** in the middle (3D replay), and the **editor** on the right (fields for whatever is selected). The status line at the top shows progress and errors.
 
-1. Open the application.
-2. Choose an available example or create a new workspace.
-3. Review and edit the information exposed by the interface.
-4. Submit a run request.
-5. Review the returned result in the application.
+### Your first run (no editing)
 
-The exact fields and domain-specific behaviour are intentionally not specified in this general software guide. See `PARAMETERS.md` for the supported application/runtime configuration conventions.
+1. Start the application (see above).
+2. On the left, choose the **Air / Ground** tab and click `border_patrol`.
+3. Press **Run** (or Enter). The status line shows the winner and the number of events.
+4. The replay plays in the viewer. Use **Pause**, the speed selector and the timeline under it to control playback.
+
+### Setting up an air/ground scenario
+
+1. **Start from something.** Click a bundled scenario to modify it, or *Air / Ground (from scratch)* for an empty 300 × 200 km map.
+2. **Add units.** Under *Add Asset*, click a type (for example `mig-29` or `radar`). It appears in the tree and is selected.
+3. **Set the basics** in the editor on the right:
+   - **Callsign**: must be unique; two units with the same name stop the run with a `duplicate platform name` error.
+   - **Side**: `blue` or `red`. A battle needs at least one unit with weapons on each side; if only one side has any, that side wins at once (if neither does, it is a draw).
+   - **X / Y (km)**: position on the map, between 0 and the map width/height. Put the sides some distance apart (in the bundled scenarios blue starts at X 15–40 and red at X 225–280).
+4. **Adjust capabilities** if you want (speed, sensors, weapons, …). Each field is explained in `PARAMETERS.md`, section 4, with the preset values as a starting point.
+5. **Run**, watch the replay, then change **one value at a time** and run again to see its effect. Every run uses the same random seed (7), so any difference in the result comes from your change.
+
+Example: select a blue fighter and lower **Signature** from `1.0` to `0.5`. Red's 110 km search radar now detects it only at 55 km, so blue gets closer before red can react.
+
+### Setting up a space scenario
+
+1. Choose the **Space** tab, then a bundled scenario (`orbital_watch`) or *Space (from scratch)*.
+2. Add a satellite (`leo-sat` or `geo-sat`) or a ground station from *Add Asset*.
+3. Set the **orbit**: altitude, inclination, RAAN and starting position (*Anomaly u*). See `PARAMETERS.md`, section 4.3.
+4. Give it a **Δv budget** (its fuel) if it should manoeuvre.
+5. Add **mission steps** (Hohmann, Tangent, Circularize, …) with the time each may start.
+6. Press **Verify Mission**. It lists every burn, what it costs, and PASS/FAIL against the budget. Fix any failing step before running.
+7. Press **Run** and watch the satellites on the globe.
+
+### What the editor cannot set yet
+
+Some settings exist only in the scenario files: waypoints, weapon speed and reload time, sensor scan interval, unit behaviours, terrain, constellations, ground targets and conjunction settings. To change them, edit the JSON file in `mini-services/minisim-api/minisim_pkg/scenarios/`, restart the backend, and reload the scenario. The application passes these settings to the engine unchanged.
 
 ## Repository layout
 
@@ -108,7 +136,7 @@ The exact fields and domain-specific behaviour are intentionally not specified i
 ├── public/                      # Static frontend assets
 ├── src/                         # Frontend application source
 ├── ARCHITECTURE.md              # Software structure and component boundaries
-├── PARAMETERS.md                # General application/runtime configuration
+├── PARAMETERS.md                # Runtime configuration and scenario parameters
 ├── package.json                 # Root scripts and dependencies
 ├── package-lock.json            # Root dependency lockfile
 ├── next.config.ts               # Next.js configuration
@@ -148,7 +176,7 @@ Set `PYTHON_BIN` in the terminal/session used to start the backend (or `npm run 
 ## Documentation
 
 - `ARCHITECTURE.md` — application components, responsibilities, and the high-level request lifecycle.
-- `PARAMETERS.md` — general runtime configuration, data conventions, and documentation rules for application fields.
+- `PARAMETERS.md` — runtime configuration, every editor field (what it does, unit, default, starting values), and documentation rules.
 
 ## Contributing to the documentation
 

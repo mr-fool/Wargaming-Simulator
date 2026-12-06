@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the software architecture visible at the repository level. It focuses on application boundaries and developer orientation rather than domain-specific simulation algorithms.
+This document describes the software architecture of Wargaming Simulator at the repository level. It focuses on application boundaries and developer orientation rather than domain-specific simulation algorithms.
 
 ## 1. System overview
 
@@ -31,7 +31,7 @@ The browser and desktop experiences share the frontend application. Desktop mode
 | `eslint.config.mjs` | Lint configuration | ESLint rules/configuration. |
 | `postcss.config.mjs` | CSS processing configuration | PostCSS setup. |
 | `ARCHITECTURE.md` | This document | High-level software map. |
-| `PARAMETERS.md` | Configuration reference | Runtime settings, ports, backend endpoints and the Python process contract. |
+| `PARAMETERS.md` | Configuration reference | Runtime settings, ports, backend endpoints, the Python process contract, and every scenario parameter set in the editor. |
 | `README.md` | Getting started | Requirements, installation, running and troubleshooting. |
 
 The file names in this table were checked against the source. Re-check them when the layout changes.
