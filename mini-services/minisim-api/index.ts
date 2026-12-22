@@ -11,6 +11,9 @@
  *   GET  /presets                         unit-template presets (MiG-29, Geran-4, ...)
  *   POST /verify-mission                 { scenario, object } -> verify one object's mission
  *   POST /run                            run a scenario (space or air-ground) and return replay data
+ *   GET  /ai/health                      is the local LLM server reachable?
+ *   POST /ai/debrief                     { result } -> LLM after-action report
+ *   POST /ai/commander                   { scenario, detections } -> LLM orders + reasoning for red side
  *   GET  /health
  *
  * Listens on http://localhost:3031 (see src/lib/api.ts on the web side).
@@ -20,6 +23,7 @@ import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, unlink
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
+import { llamaUp, chat, chatRaw } from "./ai.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = 3031;
@@ -351,6 +355,65 @@ const server = createServer(async (req, res) => {
       catch { return send(res, 500, { error: "bad python output", stdout: r.stdout.slice(0, 2000), stderr: r.stderr.slice(0, 2000) }); }
     }
 
+    // ---- AI routes ------------------------------------------------------------
+    // GET /ai/health — is the local model server (llama.cpp) up?
+    if (path === "/ai/health" && req.method === "GET") {
+      const up = await llamaUp();
+      return send(res, 200, { ok: true, llama: up, model_url: process.env.LLAMA_URL || "http://localhost:8080" });
+    }
+
+    // POST /ai/debrief  { result } -> LLM narrative of the battle
+    // `result` is whatever POST /run returned. We only send a trimmed slice of
+    // the event log so the prompt stays small (a 70B on CPU is slow).
+    if (path === "/ai/debrief" && req.method === "POST") {
+      const body = await readBody(req);
+      const events: any[] = Array.isArray(body?.result?.events) ? body.result.events : [];
+      const slice = events.slice(0, 80);
+      const system = "You are a wargame analyst writing a short after-action report. Be factual, 3-5 sentences, plain text, no lists.";
+      const user = `Battle result: ${JSON.stringify({ winner: body?.result?.winner, event_count: events.length })}\nEvent log (first 80):\n${JSON.stringify(slice)}\nWrite the after-action report.`;
+      try {
+        const report = await chat({ system, user, maxTokens: 400 });
+        return send(res, 200, { report });
+      } catch (e: any) {
+        return send(res, 503, { error: "LLM unavailable", detail: e?.message });
+      }
+    }
+
+    // POST /ai/commander  { scenario, detections } -> LLM orders for red side
+    // `scenario` is the scenario JSON you would POST to /run.
+    // `detections` is an array of blue contacts the red side can see, e.g.
+    //   [{ callsign: "Falcon-1", x: 120, y: 80, type: "fighter" }]
+    // Returns { reasoning, orders } — orders are GAMEPLAY-LEVEL intents that a
+    // future version can translate into engine waypoints; for now use them to
+    // drive UI hints or log them. DeepSeek-R1 returns <think> reasoning, which
+    // we pass through untouched so stream viewers can see the AI "think".
+    if (path === "/ai/commander" && req.method === "POST") {
+      const body = await readBody(req);
+      const scenario = body?.scenario;
+      if (!scenario) return send(res, 400, { error: "missing scenario" });
+      const detections: any[] = Array.isArray(body?.detections) ? body.detections : [];
+
+      const redUnits = (scenario.platforms || scenario.units || [])
+        .filter((u: any) => u.side === "red")
+        .map((u: any) => ({ callsign: u.name, type: u.kind, x: u.x, y: u.y, hp: u.hp }));
+
+      const system = "You are the red-side commander in a 2D air/ground wargame on a 300x200 km map. Reply with a JSON object: {\"orders\": [{\"callsign\": string, \"action\": \"engage\"|\"move_to\"|\"retreat\"|\"hold\", \"x\": number, \"y\": number, \"target\": string|null}]} Only order units listed below. Coordinates must be inside the map.";
+      const user = `Your units:\n${JSON.stringify(redUnits)}\nDetected enemy contacts:\n${JSON.stringify(detections)}\nGive your orders as JSON.`;
+
+      try {
+        const raw = await chatRaw({ system, user, temperature: 0.6, maxTokens: 1200 });
+        const think = (raw.match(/<think>([\s\S]*?)<\/think>/)?.[1] || "").trim();
+        let parsed: any = null;
+        try { parsed = extractJsonSafe(raw); } catch { /* orders stay empty */ }
+        const orders = Array.isArray(parsed?.orders) ? parsed.orders : [];
+        const validNames = new Set(redUnits.map((u: any) => u.callsign));
+        const clean = orders.filter((o: any) => validNames.has(o?.callsign));
+        return send(res, 200, { reasoning: think, orders: clean });
+      } catch (e: any) {
+        return send(res, 503, { error: "LLM unavailable", detail: e?.message });
+      }
+    }
+
     return send(res, 404, { error: "not found", path });
   } catch (e: any) {
     return send(res, 500, { error: e?.message || String(e) });
@@ -369,4 +432,14 @@ function scenarioDescription(name, data): string {
     case "escort_mission":return "Plug-in demo: escort Owl with Hawks while red attacks.";
     default: return data?.name ? `${data.name} scenario` : "";
   }
+}
+
+/** Pull the first JSON object out of a model reply (fenced or bare). */
+function extractJsonSafe(text: string): any {
+  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fence ? fence[1] : text.replace(/<think>[\s\S]*?<\/think>/g, "");
+  const start = candidate.indexOf("{");
+  const end = candidate.lastIndexOf("}");
+  if (start === -1 || end === -1) throw new Error("no JSON object in model output");
+  return JSON.parse(candidate.slice(start, end + 1));
 }

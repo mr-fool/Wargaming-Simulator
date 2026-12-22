@@ -1,0 +1,181 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+
+type LlamaStatus = {
+  running: boolean;
+  healthy: boolean;
+  url: string;
+};
+
+declare global {
+  interface Window {
+    electronAPI?: {
+      isElectron: boolean;
+      selectModelFile: () => Promise<string | null>;
+      getModelPath: () => Promise<string | null>;
+      setModelPath: (modelPath: string) => Promise<boolean>;
+      startLlamaServer: () => Promise<{ ok: boolean; message: string }>;
+      stopLlamaServer: () => Promise<{ ok: boolean; message: string }>;
+      getLlamaStatus: () => Promise<LlamaStatus>;
+    };
+  }
+}
+
+export default function AISettings() {
+  const [modelPath, setModelPath] = useState<string | null>(null);
+  const [status, setStatus] = useState<LlamaStatus>({
+    running: false,
+    healthy: false,
+    url: 'http://localhost:8080',
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const isElectron =
+    typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
+
+  useEffect(() => {
+    if (!isElectron || !window.electronAPI) return;
+
+    const api = window.electronAPI;
+    const load = async () => {
+      const p = await api.getModelPath();
+      setModelPath(p);
+      const s = await api.getLlamaStatus();
+      setStatus(s);
+    };
+
+    load();
+    const interval = setInterval(async () => {
+      const s = await api.getLlamaStatus();
+      setStatus(s);
+    }, 3000);
+
+    return () => clearInterval(interval);
+  }, [isElectron]);
+
+  const handleSelectFile = async () => {
+    if (!window.electronAPI) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const path = await window.electronAPI.selectModelFile();
+      if (path) setModelPath(path);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStart = async () => {
+    if (!window.electronAPI) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await window.electronAPI.startLlamaServer();
+      if (!res.ok) setError(res.message);
+      const s = await window.electronAPI.getLlamaStatus();
+      setStatus(s);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleStop = async () => {
+    if (!window.electronAPI) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await window.electronAPI.stopLlamaServer();
+      const s = await window.electronAPI.getLlamaStatus();
+      setStatus(s);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (!isElectron) {
+    return (
+      <div className="p-4 text-sm text-neutral-400">
+        AI model selection is only available in the desktop app. In browser mode,
+        start <code className="mx-1 rounded bg-neutral-800 px-1">llama-server</code>{' '}
+        manually with your model path on port 8080.
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4 rounded-lg border border-neutral-800 bg-neutral-950 p-4">
+      <h2 className="text-lg font-semibold text-neutral-100">Local AI Model</h2>
+
+      <div className="space-y-1">
+        <div className="text-xs uppercase tracking-wide text-neutral-500">
+          GGUF file
+        </div>
+        <div className="flex items-center gap-2">
+          <div
+            className="flex-1 truncate rounded bg-neutral-900 px-3 py-2 text-sm text-neutral-300"
+            title={modelPath ?? undefined}
+          >
+            {modelPath || 'No model selected'}
+          </div>
+          <button
+            onClick={handleSelectFile}
+            disabled={busy}
+            className="rounded bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+          >
+            Select…
+          </button>
+        </div>
+      </div>
+
+      <div className="space-y-1">
+        <div className="text-xs uppercase tracking-wide text-neutral-500">
+          llama-server
+        </div>
+        <div className="flex items-center gap-3">
+          <span
+            className={`inline-block h-2 w-2 rounded-full ${
+              status.healthy
+                ? 'bg-green-500'
+                : status.running
+                  ? 'bg-yellow-500'
+                  : 'bg-neutral-600'
+            }`}
+          />
+          <span className="text-sm text-neutral-300">
+            {status.healthy
+              ? 'Healthy'
+              : status.running
+                ? 'Starting / not healthy'
+                : 'Not running'}
+          </span>
+          <span className="ml-auto text-xs text-neutral-500">{status.url}</span>
+        </div>
+
+        <div className="flex gap-2 pt-1">
+          <button
+            onClick={handleStart}
+            disabled={busy || status.running || !modelPath}
+            className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-500 disabled:opacity-50"
+          >
+            Start Server
+          </button>
+          <button
+            onClick={handleStop}
+            disabled={busy || !status.running}
+            className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
+          >
+            Stop Server
+          </button>
+        </div>
+      </div>
+
+      {error && (
+        <div className="rounded bg-red-950 px-3 py-2 text-xs text-red-300">
+          {error}
+        </div>
+      )}
+    </div>
+  );
+}

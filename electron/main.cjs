@@ -8,7 +8,14 @@
  *   2. Spawns the Next.js dev server on port 3000
  *   3. Waits for Next.js to respond
  *   4. Opens a native OS window (1600x1000) pointed at http://localhost:3000
- *   5. When you close the window, both child processes are killed cleanly
+ *   5. When you close the window, both child processes (and llama-server,
+ *      if running) are killed cleanly
+ *
+ * AI integration:
+ *   - Native file picker for selecting a GGUF model (via IPC, exposed by
+ *     preload.cjs to the renderer as window.electronAPI).
+ *   - Manages a llama-server child process on port 8080.
+ *   - Model path is persisted to userData/wargaming-ai-settings.json.
  *
  * No browser tab needed — this is a real desktop app, like VS Code.
  *
@@ -17,25 +24,36 @@
  *     Next.js child process automatically, so you don't need .env.local.
  *   - On Windows the spawned shell uses cmd.exe; on macOS/Linux /bin/sh.
  *   - Python 3.9+ still needs to be on PATH for the backend to work.
+ *   - llama-server (from llama.cpp) needs to be on PATH for AI features.
  */
-const { app, BrowserWindow, shell } = require('electron');
+const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const http = require('node:http');
+const fs = require('node:fs');
 
 const ROOT = path.join(__dirname, '..');
 const BACKEND_DIR = path.join(ROOT, 'mini-services', 'minisim-api');
 const NEXT_URL = 'http://localhost:3000';
 const BACKEND_URL = 'http://localhost:3031/health';
 
+// ---- llama-server / AI config ----
+const LLAMA_PORT = 8080;
+const LLAMA_URL = `http://localhost:${LLAMA_PORT}`;
+const SETTINGS_FILE = path.join(app.getPath('userData'), 'wargaming-ai-settings.json');
+
 let backendProc = null;
 let nextProc = null;
+let llamaProc = null;
+let llamaStarting = false;
 let mainWindow = null;
 let shuttingDown = false;
 
 const isWin = process.platform === 'win32';
 // On Windows, npx lives as `npx.cmd`; on Unix it's just `npx`.
 const npxCmd = isWin ? 'npx.cmd' : 'npx';
+// llama.cpp binary name differs on Windows.
+const llamaBinary = isWin ? 'llama-server.exe' : 'llama-server';
 
 function log(line) {
   // Tag every line so you can tell which child process produced it.
@@ -49,12 +67,150 @@ function stripNonAscii(buf) {
   return buf.toString('utf8').replace(/[^\x20-\x7E\n\r\t]/g, '').replace(/\r\n/g, '\n');
 }
 
+// ---------- Settings persistence ----------
+
+function readSettings() {
+  try {
+    if (fs.existsSync(SETTINGS_FILE)) {
+      return JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8'));
+    }
+  } catch (e) {
+    log(`failed to read settings: ${e.message}`);
+  }
+  return {};
+}
+
+function writeSettings(settings) {
+  try {
+    fs.mkdirSync(path.dirname(SETTINGS_FILE), { recursive: true });
+    fs.writeFileSync(SETTINGS_FILE, JSON.stringify(settings, null, 2), 'utf8');
+  } catch (e) {
+    log(`failed to write settings: ${e.message}`);
+  }
+}
+
+// ---------- llama-server lifecycle ----------
+
+function isLlamaRunning() {
+  return llamaProc !== null && llamaProc.exitCode === null;
+}
+
+function checkLlamaHealth() {
+  return new Promise((resolve) => {
+    const req = http.get(`${LLAMA_URL}/health`, (res) => {
+      res.resume();
+      resolve(res.statusCode === 200);
+    });
+    req.on('error', () => resolve(false));
+    req.setTimeout(2000, () => { req.destroy(); resolve(false); });
+  });
+}
+
+async function waitForLlamaHealth(timeoutMs = 120000) {
+  const start = Date.now();
+  while (Date.now() - start < timeoutMs) {
+    if (await checkLlamaHealth()) return true;
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  return false;
+}
+
+async function startLlamaServer() {
+  if (isLlamaRunning()) {
+    return { ok: true, message: 'llama-server is already running' };
+  }
+  if (llamaStarting) {
+    return { ok: false, message: 'llama-server is already starting' };
+  }
+
+  const settings = readSettings();
+  const modelPath = settings.llamaModelPath;
+
+  if (!modelPath) {
+    return { ok: false, message: 'No GGUF model file selected' };
+  }
+  if (!fs.existsSync(modelPath)) {
+    return { ok: false, message: `Model file not found: ${modelPath}` };
+  }
+
+  llamaStarting = true;
+  log(`starting llama-server with model: ${modelPath}`);
+
+  try {
+    llamaProc = spawn(llamaBinary, [
+      '-m', modelPath,
+      '--port', String(LLAMA_PORT),
+      '--host', '127.0.0.1',
+    ], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      shell: isWin,
+    });
+  } catch (e) {
+    llamaStarting = false;
+    return { ok: false, message: `Failed to spawn llama-server: ${e.message}` };
+  }
+
+  llamaProc.stdout.on('data', (d) => process.stdout.write(`[llama] ${stripNonAscii(d)}`));
+  llamaProc.stderr.on('data', (d) => process.stderr.write(`[llama] ${stripNonAscii(d)}`));
+
+  llamaProc.on('error', (err) => {
+    log(`llama-server spawn error: ${err.message}`);
+    llamaProc = null;
+    llamaStarting = false;
+  });
+
+  llamaProc.on('exit', (code) => {
+    log(`llama-server exited with code ${code}`);
+    llamaProc = null;
+    llamaStarting = false;
+  });
+
+  const healthy = await waitForLlamaHealth(120000);
+  llamaStarting = false;
+
+  if (!healthy) {
+    return {
+      ok: false,
+      message: 'llama-server did not become healthy within 120s. Check terminal output for errors.',
+    };
+  }
+  return { ok: true, message: 'llama-server started' };
+}
+
+function stopLlamaServer() {
+  if (!isLlamaRunning()) {
+    return { ok: true, message: 'llama-server is not running' };
+  }
+  try {
+    if (isWin) {
+      spawn('taskkill', ['/PID', String(llamaProc.pid), '/T', '/F'], { shell: true });
+    } else {
+      llamaProc.kill('SIGTERM');
+      setTimeout(() => {
+        if (llamaProc && llamaProc.exitCode === null) {
+          try { llamaProc.kill('SIGKILL'); } catch {}
+        }
+      }, 2000);
+    }
+    return { ok: true, message: 'llama-server stopped' };
+  } catch (e) {
+    return { ok: false, message: e.message };
+  }
+}
+
+// ---------- Backend / Next.js lifecycle ----------
+
 function startBackend() {
   log('starting backend on port 3031 ...');
   backendProc = spawn(npxCmd, ['tsx', 'index.ts'], {
     cwd: BACKEND_DIR,
     shell: true,
-    env: { ...process.env, PYTHON_BIN: process.env.PYTHON_BIN || (isWin ? 'python' : 'python3'), FORCE_COLOR: '0', NO_COLOR: '1' },
+    env: {
+      ...process.env,
+      PYTHON_BIN: process.env.PYTHON_BIN || (isWin ? 'python' : 'python3'),
+      FORCE_COLOR: '0',
+      NO_COLOR: '1',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   backendProc.stdout.on('data', (d) => process.stdout.write(`[api] ${stripNonAscii(d)}`));
@@ -71,7 +227,12 @@ function startNext() {
     shell: true,
     // Tell the frontend to talk directly to the local backend (no Caddy needed).
     // FORCE_COLOR=0 and NO_COLOR=1 make Next.js use plain ASCII in its output.
-    env: { ...process.env, NEXT_PUBLIC_API_BASE: 'http://localhost:3031', FORCE_COLOR: '0', NO_COLOR: '1' },
+    env: {
+      ...process.env,
+      NEXT_PUBLIC_API_BASE: 'http://localhost:3031',
+      FORCE_COLOR: '0',
+      NO_COLOR: '1',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   nextProc.stdout.on('data', (d) => process.stdout.write(`[web] ${stripNonAscii(d)}`));
@@ -120,6 +281,7 @@ async function createWindow() {
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
+      preload: path.join(__dirname, 'preload.cjs'),
     },
   });
 
@@ -138,6 +300,10 @@ async function createWindow() {
 
 function killAll() {
   shuttingDown = true;
+
+  // Stop llama-server first (separate process, not part of the Next.js tree).
+  stopLlamaServer();
+
   for (const proc of [nextProc, backendProc]) {
     if (!proc || proc.exitCode !== null) continue;
     try {
@@ -157,7 +323,60 @@ function killAll() {
   }
 }
 
+// ---------- IPC handlers (exposed to renderer via preload.cjs) ----------
+
+function registerIpcHandlers() {
+  ipcMain.handle('select-model-file', async () => {
+    const opts = {
+      title: 'Select GGUF Model File',
+      properties: ['openFile'],
+      filters: [{ name: 'GGUF Models', extensions: ['gguf'] }],
+    };
+    const result = mainWindow
+      ? await dialog.showOpenDialog(mainWindow, opts)
+      : await dialog.showOpenDialog(opts);
+
+    if (result.canceled || result.filePaths.length === 0) return null;
+
+    const selected = result.filePaths[0];
+    const settings = readSettings();
+    settings.llamaModelPath = selected;
+    writeSettings(settings);
+    log(`model file selected: ${selected}`);
+    return selected;
+  });
+
+  ipcMain.handle('get-model-path', () => {
+    return readSettings().llamaModelPath || null;
+  });
+
+  ipcMain.handle('set-model-path', (_event, modelPath) => {
+    const settings = readSettings();
+    settings.llamaModelPath = modelPath;
+    writeSettings(settings);
+    return true;
+  });
+
+  ipcMain.handle('start-llama-server', async () => {
+    return await startLlamaServer();
+  });
+
+  ipcMain.handle('stop-llama-server', () => {
+    return stopLlamaServer();
+  });
+
+  ipcMain.handle('get-llama-status', async () => {
+    const running = isLlamaRunning();
+    const healthy = running ? await checkLlamaHealth() : false;
+    return { running, healthy, url: LLAMA_URL };
+  });
+}
+
+// ---------- App lifecycle ----------
+
 app.whenReady().then(async () => {
+  registerIpcHandlers();
+
   startBackend();
   startNext();
 
