@@ -22,7 +22,8 @@ declare global {
   }
 }
 
-export default function AISettings() {
+export default function AISettings({ inline = false }: { inline?: boolean }) {
+  const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [modelPath, setModelPath] = useState<string | null>(null);
   const [status, setStatus] = useState<LlamaStatus>({
@@ -33,11 +34,15 @@ export default function AISettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    setMounted(true);
+  }, []);
+
   const isElectron =
-    typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
+    mounted && typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
 
   useEffect(() => {
-    if (!isElectron || !window.electronAPI) return;
+    if (!mounted || !isElectron || !window.electronAPI) return;
     const api = window.electronAPI;
 
     const load = async () => {
@@ -50,7 +55,7 @@ export default function AISettings() {
       setStatus(await api.getLlamaStatus());
     }, 3000);
     return () => clearInterval(interval);
-  }, [isElectron]);
+  }, [mounted, isElectron]);
 
   const handleSelectFile = async () => {
     if (!window.electronAPI) return;
@@ -91,103 +96,108 @@ export default function AISettings() {
 
   if (!isElectron) return null;
 
+  // If placed in layout.tsx (not inline), anchor near top bar left of Run button.
+  const triggerPosition = inline ? '' : 'fixed top-1.5 right-28 z-50';
+
   return (
-    <div className="fixed bottom-4 right-4 z-50">
+    <>
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="rounded-full bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-lg hover:bg-blue-500"
+          className={`${triggerPosition} rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow hover:bg-blue-500`}
         >
           AI Settings
         </button>
       )}
 
       {open && (
-        <div className="w-96 space-y-4 rounded-lg border border-neutral-700 bg-neutral-950 p-4 shadow-2xl">
-          <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-neutral-100">
-              Local AI Model
-            </h2>
-            <button
-              onClick={() => setOpen(false)}
-              className="text-xs text-neutral-400 hover:text-neutral-200"
-            >
-              Close
-            </button>
-          </div>
-
-          <div className="space-y-1">
-            <div className="text-xs uppercase tracking-wide text-neutral-500">
-              GGUF file
-            </div>
-            <div className="flex items-center gap-2">
-              <div
-                className="flex-1 truncate rounded bg-neutral-900 px-3 py-2 text-sm text-neutral-300"
-                title={modelPath ?? undefined}
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md space-y-4 rounded-lg border border-neutral-700 bg-neutral-950 p-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold text-neutral-100">
+                Local AI Model
+              </h2>
+              <button
+                onClick={() => setOpen(false)}
+                className="text-xs text-neutral-400 hover:text-neutral-200"
               >
-                {modelPath || 'No model selected'}
+                Close
+              </button>
+            </div>
+
+            <div className="space-y-1">
+              <div className="text-xs uppercase tracking-wide text-neutral-500">
+                GGUF file
               </div>
-              <button
-                onClick={handleSelectFile}
-                disabled={busy}
-                className="rounded bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
-              >
-                Select…
-              </button>
+              <div className="flex items-center gap-2">
+                <div
+                  className="flex-1 truncate rounded bg-neutral-900 px-3 py-2 text-sm text-neutral-300"
+                  title={modelPath ?? undefined}
+                >
+                  {modelPath || 'No model selected'}
+                </div>
+                <button
+                  onClick={handleSelectFile}
+                  disabled={busy}
+                  className="rounded bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+                >
+                  Select…
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="space-y-1">
-            <div className="text-xs uppercase tracking-wide text-neutral-500">
-              llama-server
-            </div>
-            <div className="flex items-center gap-3">
-              <span
-                className={`inline-block h-2 w-2 rounded-full ${
-                  status.healthy
-                    ? 'bg-green-500'
+            <div className="space-y-1">
+              <div className="text-xs uppercase tracking-wide text-neutral-500">
+                llama-server
+              </div>
+              <div className="flex items-center gap-3">
+                <span
+                  className={`inline-block h-2 w-2 rounded-full ${
+                    status.healthy
+                      ? 'bg-green-500'
+                      : status.running
+                        ? 'bg-yellow-500'
+                        : 'bg-neutral-600'
+                  }`}
+                />
+                <span className="text-sm text-neutral-300">
+                  {status.healthy
+                    ? 'Healthy'
                     : status.running
-                      ? 'bg-yellow-500'
-                      : 'bg-neutral-600'
-                }`}
-              />
-              <span className="text-sm text-neutral-300">
-                {status.healthy
-                  ? 'Healthy'
-                  : status.running
-                    ? 'Starting / not healthy'
-                    : 'Not running'}
-              </span>
-              <span className="ml-auto text-xs text-neutral-500">
-                {status.url}
-              </span>
+                      ? 'Starting / not healthy'
+                      : 'Not running'}
+                </span>
+                <span className="ml-auto text-xs text-neutral-500">
+                  {status.url}
+                </span>
+              </div>
+
+              <div className="flex gap-2 pt-1">
+                <button
+                  onClick={handleStart}
+                  disabled={busy || status.running || !modelPath}
+                  className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-500 disabled:opacity-50"
+                >
+                  Start Server
+                </button>
+                <button
+                  onClick={handleStop}
+                  disabled={busy || !status.running}
+                  className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
+                >
+                  Stop Server
+                </button>
+              </div>
             </div>
 
-            <div className="flex gap-2 pt-1">
-              <button
-                onClick={handleStart}
-                disabled={busy || status.running || !modelPath}
-                className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-500 disabled:opacity-50"
-              >
-                Start Server
-              </button>
-              <button
-                onClick={handleStop}
-                disabled={busy || !status.running}
-                className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
-              >
-                Stop Server
-              </button>
-            </div>
+            {error && (
+              <div className="rounded bg-red-950 px-3 py-2 text-xs text-red-300">
+                {error}
+              </div>
+            )}
           </div>
-
-          {error && (
-            <div className="rounded bg-red-950 px-3 py-2 text-xs text-red-300">
-              {error}
-            </div>
-          )}
         </div>
       )}
-    </div>
+    </>
   );
 }
