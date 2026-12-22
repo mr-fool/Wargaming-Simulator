@@ -23,6 +23,7 @@ declare global {
 }
 
 export default function AISettings() {
+  const [open, setOpen] = useState(false);
   const [modelPath, setModelPath] = useState<string | null>(null);
   const [status, setStatus] = useState<LlamaStatus>({
     running: false,
@@ -37,21 +38,17 @@ export default function AISettings() {
 
   useEffect(() => {
     if (!isElectron || !window.electronAPI) return;
-
     const api = window.electronAPI;
+
     const load = async () => {
-      const p = await api.getModelPath();
-      setModelPath(p);
-      const s = await api.getLlamaStatus();
-      setStatus(s);
+      setModelPath(await api.getModelPath());
+      setStatus(await api.getLlamaStatus());
     };
-
     load();
-    const interval = setInterval(async () => {
-      const s = await api.getLlamaStatus();
-      setStatus(s);
-    }, 3000);
 
+    const interval = setInterval(async () => {
+      setStatus(await api.getLlamaStatus());
+    }, 3000);
     return () => clearInterval(interval);
   }, [isElectron]);
 
@@ -60,8 +57,8 @@ export default function AISettings() {
     setBusy(true);
     setError(null);
     try {
-      const path = await window.electronAPI.selectModelFile();
-      if (path) setModelPath(path);
+      const p = await window.electronAPI.selectModelFile();
+      if (p) setModelPath(p);
     } finally {
       setBusy(false);
     }
@@ -74,8 +71,7 @@ export default function AISettings() {
     try {
       const res = await window.electronAPI.startLlamaServer();
       if (!res.ok) setError(res.message);
-      const s = await window.electronAPI.getLlamaStatus();
-      setStatus(s);
+      setStatus(await window.electronAPI.getLlamaStatus());
     } finally {
       setBusy(false);
     }
@@ -87,93 +83,109 @@ export default function AISettings() {
     setError(null);
     try {
       await window.electronAPI.stopLlamaServer();
-      const s = await window.electronAPI.getLlamaStatus();
-      setStatus(s);
+      setStatus(await window.electronAPI.getLlamaStatus());
     } finally {
       setBusy(false);
     }
   };
 
-  if (!isElectron) {
-    return (
-      <div className="p-4 text-sm text-neutral-400">
-        AI model selection is only available in the desktop app. In browser mode,
-        start <code className="mx-1 rounded bg-neutral-800 px-1">llama-server</code>{' '}
-        manually with your model path on port 8080.
-      </div>
-    );
-  }
+  if (!isElectron) return null;
 
   return (
-    <div className="space-y-4 rounded-lg border border-neutral-800 bg-neutral-950 p-4">
-      <h2 className="text-lg font-semibold text-neutral-100">Local AI Model</h2>
+    <div className="fixed bottom-4 right-4 z-50">
+      {!open && (
+        <button
+          onClick={() => setOpen(true)}
+          className="rounded-full bg-blue-600 px-4 py-2 text-sm font-medium text-white shadow-lg hover:bg-blue-500"
+        >
+          AI Settings
+        </button>
+      )}
 
-      <div className="space-y-1">
-        <div className="text-xs uppercase tracking-wide text-neutral-500">
-          GGUF file
-        </div>
-        <div className="flex items-center gap-2">
-          <div
-            className="flex-1 truncate rounded bg-neutral-900 px-3 py-2 text-sm text-neutral-300"
-            title={modelPath ?? undefined}
-          >
-            {modelPath || 'No model selected'}
+      {open && (
+        <div className="w-96 space-y-4 rounded-lg border border-neutral-700 bg-neutral-950 p-4 shadow-2xl">
+          <div className="flex items-center justify-between">
+            <h2 className="text-base font-semibold text-neutral-100">
+              Local AI Model
+            </h2>
+            <button
+              onClick={() => setOpen(false)}
+              className="text-xs text-neutral-400 hover:text-neutral-200"
+            >
+              Close
+            </button>
           </div>
-          <button
-            onClick={handleSelectFile}
-            disabled={busy}
-            className="rounded bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
-          >
-            Select…
-          </button>
-        </div>
-      </div>
 
-      <div className="space-y-1">
-        <div className="text-xs uppercase tracking-wide text-neutral-500">
-          llama-server
-        </div>
-        <div className="flex items-center gap-3">
-          <span
-            className={`inline-block h-2 w-2 rounded-full ${
-              status.healthy
-                ? 'bg-green-500'
-                : status.running
-                  ? 'bg-yellow-500'
-                  : 'bg-neutral-600'
-            }`}
-          />
-          <span className="text-sm text-neutral-300">
-            {status.healthy
-              ? 'Healthy'
-              : status.running
-                ? 'Starting / not healthy'
-                : 'Not running'}
-          </span>
-          <span className="ml-auto text-xs text-neutral-500">{status.url}</span>
-        </div>
+          <div className="space-y-1">
+            <div className="text-xs uppercase tracking-wide text-neutral-500">
+              GGUF file
+            </div>
+            <div className="flex items-center gap-2">
+              <div
+                className="flex-1 truncate rounded bg-neutral-900 px-3 py-2 text-sm text-neutral-300"
+                title={modelPath ?? undefined}
+              >
+                {modelPath || 'No model selected'}
+              </div>
+              <button
+                onClick={handleSelectFile}
+                disabled={busy}
+                className="rounded bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-500 disabled:opacity-50"
+              >
+                Select…
+              </button>
+            </div>
+          </div>
 
-        <div className="flex gap-2 pt-1">
-          <button
-            onClick={handleStart}
-            disabled={busy || status.running || !modelPath}
-            className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-500 disabled:opacity-50"
-          >
-            Start Server
-          </button>
-          <button
-            onClick={handleStop}
-            disabled={busy || !status.running}
-            className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
-          >
-            Stop Server
-          </button>
-        </div>
-      </div>
+          <div className="space-y-1">
+            <div className="text-xs uppercase tracking-wide text-neutral-500">
+              llama-server
+            </div>
+            <div className="flex items-center gap-3">
+              <span
+                className={`inline-block h-2 w-2 rounded-full ${
+                  status.healthy
+                    ? 'bg-green-500'
+                    : status.running
+                      ? 'bg-yellow-500'
+                      : 'bg-neutral-600'
+                }`}
+              />
+              <span className="text-sm text-neutral-300">
+                {status.healthy
+                  ? 'Healthy'
+                  : status.running
+                    ? 'Starting / not healthy'
+                    : 'Not running'}
+              </span>
+              <span className="ml-auto text-xs text-neutral-500">
+                {status.url}
+              </span>
+            </div>
 
-      {error && (
-        <div className="rounded bg-red-950 px-3 py-2 text-xs text-red-300">
-          {error}
+            <div className="flex gap-2 pt-1">
+              <button
+                onClick={handleStart}
+                disabled={busy || status.running || !modelPath}
+                className="rounded bg-green-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-500 disabled:opacity-50"
+              >
+                Start Server
+              </button>
+              <button
+                onClick={handleStop}
+                disabled={busy || !status.running}
+                className="rounded bg-red-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-red-500 disabled:opacity-50"
+              >
+                Stop Server
+              </button>
+            </div>
+          </div>
+
+          {error && (
+            <div className="rounded bg-red-950 px-3 py-2 text-xs text-red-300">
+              {error}
+            </div>
+          )}
         </div>
       )}
     </div>
