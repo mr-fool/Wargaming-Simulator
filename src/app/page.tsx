@@ -15,6 +15,9 @@ export default function Home() {
   const [scenariosLoading, setScenariosLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
 
+  // spawn distance from battlefield center for new air/ground assets (km)
+  const [spawnDistanceKm, setSpawnDistanceKm] = useState(80);
+
   // store hooks
   const domain = useStore((s) => s.domain);
   const presets = useStore((s) => s.presets);
@@ -35,6 +38,13 @@ export default function Home() {
   const setRunning = useStore((s) => s.setRunning);
   const setRunError = useStore((s) => s.setRunError);
   const setRunResult = useStore((s) => s.setRunResult);
+
+  const worldWidth = useStore(
+    (s) => (s as unknown as { worldWidth?: number }).worldWidth ?? 300,
+  );
+  const worldHeight = useStore(
+    (s) => (s as unknown as { worldHeight?: number }).worldHeight ?? 200,
+  );
 
   // ---- load a scenario file into the editor ----
   async function loadScenario(name: string, list?: ScenarioSummary[]) {
@@ -198,12 +208,21 @@ export default function Home() {
         }
       } else {
         const tpl = JSON.parse(JSON.stringify(p.template)) as Record<string, unknown>;
+        // spawn at spawnDistanceKm from battlefield center, random bearing,
+        // clamped inside the world bounds.
+        const cx = worldWidth / 2;
+        const cy = worldHeight / 2;
+        const maxR = Math.max(0, Math.min(cx, cy) - 2);
+        const r = Math.max(0, Math.min(spawnDistanceKm, maxR));
+        const theta = Math.random() * Math.PI * 2;
+        const x = Math.min(worldWidth - 2, Math.max(2, cx + Math.cos(theta) * r));
+        const y = Math.min(worldHeight - 2, Math.max(2, cy + Math.sin(theta) * r));
         const u: AirUnitEntry = {
           id: uid("u"),
           presetKey,
           name: `${presetKey}-${airUnits.length + 1}`,
           side: "blue",
-          pos: [50 + Math.random() * 50, 30 + Math.random() * 30],
+          pos: [x, y],
           altitude_km: p.defaults.altitude_km,
           heading_deg: p.defaults.heading_deg ?? 90,
           speed_kms: p.defaults.speed_kms,
@@ -213,7 +232,19 @@ export default function Home() {
         useStore.setState({ selectedId: u.id });
       }
     },
-    [domain, presets, spaceObjects.length, spaceStations.length, airUnits.length, addSpaceObject, addSpaceStation, addAirUnit],
+    [
+      domain,
+      presets,
+      spaceObjects.length,
+      spaceStations.length,
+      airUnits.length,
+      addSpaceObject,
+      addSpaceStation,
+      addAirUnit,
+      spawnDistanceKm,
+      worldWidth,
+      worldHeight,
+    ],
   );
 
   // ---- start a brand-new empty scenario from scratch ----
@@ -287,7 +318,6 @@ export default function Home() {
       {/* ===== top bar ===== */}
       <header className="h-10 flex items-center px-3 border-b border-[#243049] bg-[#0f1320] shrink-0">
         <div className="flex items-center gap-2">
-          <div className="w-6 h-6 rounded bg-[#f5b73d] text-[#0b0f1a] grid place-items-center font-bold text-sm">W</div>
           <div className="font-semibold text-sm tracking-tight">Wargaming Simulator</div>
           <span className="text-[10px] text-[#7a8699] ml-2">mission-level wargame · air / ground / space</span>
         </div>
@@ -301,6 +331,26 @@ export default function Home() {
         </div>
         <div className="flex-1" />
         <div className="flex items-center gap-2">
+          {domain === "air-ground" && (
+            <label
+              className="flex items-center gap-1 text-[10px] text-[#7a8699]"
+              title="Distance (km) from battlefield center for newly added air/ground assets"
+            >
+              Spawn dist
+              <input
+                type="number"
+                min={0}
+                step={5}
+                value={spawnDistanceKm}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setSpawnDistanceKm(Number.isFinite(v) ? Math.max(0, v) : 0);
+                }}
+                className="w-16 bg-[#0b0f1a] border border-[#243049] rounded px-1.5 py-0.5 text-[11px] text-[#d6dde8] focus:outline-none focus:border-[#f5b73d]"
+              />
+              km
+            </label>
+          )}
           <AISettings />
           <button
             onClick={() => void runScenario()}
