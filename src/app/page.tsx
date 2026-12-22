@@ -174,10 +174,17 @@ export default function Home() {
       if (!presets) return;
       const p = presets[presetKey];
       if (!p) return;
+
       if (domain === "space") {
         if (p.type === "space") {
           const t = p.template as Record<string, unknown>;
-          const orbit = (t.orbit as { alt_km?: number; inc_deg: number; raan_deg: number; u_deg: number }) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 };
+          const orbit =
+            (t.orbit as { alt_km?: number; inc_deg: number; raan_deg: number; u_deg: number }) || {
+              alt_km: 800,
+              inc_deg: 53,
+              raan_deg: 0,
+              u_deg: 0,
+            };
           const obj: SpaceObjectEntry = {
             id: uid("obj"),
             presetKey,
@@ -201,15 +208,18 @@ export default function Home() {
             side: "blue",
             lat: p.defaults.lat ?? 35,
             lon: p.defaults.lon ?? -100,
-            sensors: ((p.template.sensors as unknown as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
+            sensors: ((p.template.sensors as unknown as Record<string, unknown>[]) || []).map(
+              (s) => ({ ...s }),
+            ),
           };
           addSpaceStation(st);
           useStore.setState({ selectedId: st.id });
         }
       } else {
         const tpl = JSON.parse(JSON.stringify(p.template)) as Record<string, unknown>;
-        // spawn at spawnDistanceKm from battlefield center, random bearing,
-        // clamped inside the world bounds.
+
+        // Spawn at spawnDistanceKm from battlefield center, random bearing,
+        // clamped inside world bounds.
         const cx = worldWidth / 2;
         const cy = worldHeight / 2;
         const maxR = Math.max(0, Math.min(cx, cy) - 2);
@@ -217,6 +227,12 @@ export default function Home() {
         const theta = Math.random() * Math.PI * 2;
         const x = Math.min(worldWidth - 2, Math.max(2, cx + Math.cos(theta) * r));
         const y = Math.min(worldHeight - 2, Math.max(2, cy + Math.sin(theta) * r));
+
+        // Face the battlefield center so new units converge and engage instead
+        // of flying off along a fixed preset heading (e.g. 90° north).
+        const headingToCenterDeg =
+          ((Math.atan2(cy - y, cx - x) * 180) / Math.PI + 360) % 360;
+
         const u: AirUnitEntry = {
           id: uid("u"),
           presetKey,
@@ -224,10 +240,11 @@ export default function Home() {
           side: "blue",
           pos: [x, y],
           altitude_km: p.defaults.altitude_km,
-          heading_deg: p.defaults.heading_deg ?? 90,
+          heading_deg: headingToCenterDeg,
           speed_kms: p.defaults.speed_kms,
           template: tpl,
         };
+
         addAirUnit(u);
         useStore.setState({ selectedId: u.id });
       }

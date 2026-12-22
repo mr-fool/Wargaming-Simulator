@@ -5,6 +5,7 @@ import {
   type SpaceOrbit,
   type SpaceStationEntry,
 } from "@/lib/store";
+import type { Preset } from "@/lib/types";
 
 const EARTH_RADIUS_KM = 6378.137;
 
@@ -227,8 +228,84 @@ export function buildCurrentSpaceScenario(): Record<string, unknown> {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Air / ground template backfill
+// ---------------------------------------------------------------------------
+
+interface BackfilledAirUnit {
+  tpl: Record<string, unknown>;
+  domain: string;
+  kind: string;
+  icon: string;
+  comms_km: number;
+  mobile: boolean;
+  speed: number | undefined;
+}
+
+/**
+ * Normalize an editor air/ground unit into the field set Python expects.
+ *
+ * Why this exists: the Python air-ground engine needs `max_speed` on the
+ * template to move an aircraft, and `domain` + `mobile` to decide movement /
+ * sensor behaviour. Preset speeds live in `preset.defaults.speed_kms`, and a
+ * future LLM-compiled unit may omit fields entirely. Doing the backfill here
+ * (the last deterministic choke point before Python) keeps runs working even
+ * when the editor state is incomplete.
+ */
+function backfillAirTemplate(
+  u: AirUnitEntry,
+  presets: Record<string, Preset> | null,
+): BackfilledAirUnit {
+  const preset = presets?.[u.presetKey];
+  const tpl = clone(u.template) as Record<string, unknown>;
+
+  const kind =
+    (typeof tpl.kind === "string" ? tpl.kind : undefined) ??
+    (typeof preset?.type === "string" ? preset.type : undefined) ??
+    "fighter";
+
+  const domain =
+    (typeof tpl.domain === "string" ? tpl.domain : undefined) ??
+    (preset?.type === "ground" ? "ground" : undefined) ??
+    (preset?.type === "air" ? "air" : undefined) ??
+    (kind === "radar" || kind === "launcher" ? "ground" : "air");
+
+  const icon =
+    (typeof tpl.icon === "string" ? tpl.icon : undefined) ?? kind;
+
+  const comms_km =
+    (typeof tpl.comms_km === "number" ? tpl.comms_km : undefined) ?? 150;
+
+  const mobile =
+    (typeof tpl.mobile === "boolean" ? tpl.mobile : undefined) ??
+    (domain === "air");
+
+  const speed =
+    u.speed_kms ??
+    (typeof tpl.max_speed === "number" ? tpl.max_speed : undefined) ??
+    (typeof tpl.speed === "number" ? tpl.speed : undefined) ??
+    (preset?.defaults?.speed_kms ?? undefined);
+
+  // Backfill the template so Python sees movement fields regardless of how
+  // the unit was created (preset, loaded file, or future LLM compile).
+  if (typeof tpl.max_speed !== "number" && typeof speed === "number") {
+    tpl.max_speed = speed;
+  }
+  if (typeof tpl.speed !== "number" && typeof speed === "number") {
+    tpl.speed = speed;
+  }
+  if (tpl.domain === undefined) tpl.domain = domain;
+  if (tpl.mobile === undefined) tpl.mobile = mobile;
+  if (tpl.kind === undefined) tpl.kind = kind;
+  if (tpl.icon === undefined) tpl.icon = icon;
+  if (tpl.comms_km === undefined) tpl.comms_km = comms_km;
+
+  return { tpl, domain, kind, icon, comms_km, mobile, speed };
+}
+
 function buildAirGroundScenario(): Record<string, unknown> {
   const state = useStore.getState();
+  const presets = state.presets;
 
   const baseIsAirGround =
     state.baseScenario &&
@@ -255,12 +332,14 @@ function buildAirGroundScenario(): Record<string, unknown> {
   const usedKeys = new Set<string>();
   const platforms = state.airUnits.map((u: AirUnitEntry) => {
     let tplKey = u.presetKey || "unit";
-    const existing = templates[tplKey];
+    const { tpl: tplObj, domain, kind, icon, comms_km, mobile, speed } =
+      backfillAirTemplate(u, presets);
 
+    const existing = templates[tplKey];
     if (
       existing &&
       usedKeys.has(tplKey) &&
-      JSON.stringify(existing) !== JSON.stringify(u.template)
+      JSON.stringify(existing) !== JSON.stringify(tplObj)
     ) {
       let suffix = 2;
       while (templates[`${tplKey}-${suffix}`]) suffix++;
@@ -268,18 +347,29 @@ function buildAirGroundScenario(): Record<string, unknown> {
     }
 
     usedKeys.add(tplKey);
-    templates[tplKey] = clone(u.template);
+    templates[tplKey] = tplObj;
 
     const platform: Record<string, unknown> = {
       name: u.name,
       side: u.side,
       template: tplKey,
       pos: [u.pos[0], u.pos[1]],
+      domain,
+      kind,
+      icon,
+      comms_km,
+      mobile,
+      // Mirror both naming conventions so Python picks up whichever it reads.
+      heading: u.heading_deg,
+      heading_deg: u.heading_deg,
+      speed: speed ?? 0,
+      speed_kms: speed ?? 0,
     };
 
-    if (u.altitude_km !== undefined) platform.altitude = u.altitude_km;
-    if (u.heading_deg !== undefined) platform.heading = u.heading_deg;
-    if (u.speed_kms !== undefined) platform.speed = u.speed_kms;
+    if (u.altitude_km !== undefined) {
+      platform.altitude = u.altitude_km;
+      platform.altitude_km = u.altitude_km;
+    }
     if (u.waypoints !== undefined) platform.waypoints = clone(u.waypoints);
 
     return platform;
