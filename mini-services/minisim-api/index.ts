@@ -18,7 +18,7 @@
  *
  * Listens on http://localhost:3031 (see src/lib/api.ts on the web side).
  */
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { readFileSync, readdirSync, existsSync, mkdirSync, writeFileSync, unlinkSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +27,14 @@ import { llamaUp, chat, chatRaw } from "./ai.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = 3031;
+const HOST = "127.0.0.1";
+const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MiB
+const ALLOWED_ORIGINS = (
+  process.env.ALLOWED_ORIGINS || "http://localhost:3000,http://127.0.0.1:3000"
+)
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
 
 // ---- paths --------------------------------------------------------------------
 const SCENARIO_DIR = join(__dirname, "minisim_pkg", "scenarios");
@@ -225,23 +233,58 @@ function send(res, status, body, headers = {}) {
   const json = JSON.stringify(body);
   res.writeHead(status, {
     "Content-Type": "application/json",
-    "Access-Control-Allow-Origin": "*",
-    "Access-Control-Allow-Methods": "GET,POST,OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
     ...headers,
   });
   res.end(json);
 }
 
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
 function readBody(req): Promise<any> {
   return new Promise((resolve, reject) => {
-    let buf = "";
-    req.on("data", (c) => (buf += c));
-    req.on("end", () => {
-      try { resolve(buf ? JSON.parse(buf) : {}); }
-      catch (e) { reject(e); }
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+
+    const fail = (status: number, message: string) => {
+      if (settled) return;
+      settled = true;
+      reject(new HttpError(status, message));
+    };
+
+    req.on("data", (chunk: Buffer) => {
+      if (settled) return;
+      total += chunk.length;
+      if (total > MAX_BODY_BYTES) {
+        fail(413, `request body exceeds ${MAX_BODY_BYTES} bytes`);
+        req.resume();
+        return;
+      }
+      chunks.push(chunk);
     });
-    req.on("error", reject);
+
+    req.on("end", () => {
+      if (settled) return;
+      settled = true;
+      const buf = Buffer.concat(chunks).toString("utf8");
+      try {
+        resolve(buf ? JSON.parse(buf) : {});
+      } catch {
+        reject(new HttpError(400, "invalid JSON body"));
+      }
+    });
+
+    req.on("error", (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -251,22 +294,60 @@ function readBody(req): Promise<any> {
 // PYTHON_BIN if your setup differs.
 const PYTHON_BIN = process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3");
 
-function runPython(scriptPath: string, payload: any): { ok: boolean; stdout: string; stderr: string } {
+type RunResult = { ok: boolean; stdout: string; stderr: string };
+
+async function runPython(scriptPath: string, payload: any): Promise<RunResult> {
   const tmp = join(RUN_DIR, `payload_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
   writeFileSync(tmp, JSON.stringify(payload));
-  const r = spawnSync(PYTHON_BIN, [scriptPath, tmp], { encoding: "utf8", timeout: 60000 });
-  try { unlinkSync(tmp); } catch { /* already gone */ }
-  const spawnErr = r.error ? `${r.error.name}: ${r.error.message}` : "";
-  return {
-    ok: r.status === 0,
-    stdout: r.stdout || "",
-    stderr: r.stderr || spawnErr,
-  };
+
+  return await new Promise<RunResult>((resolve) => {
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+    let timer: NodeJS.Timeout;
+
+    const finish = (result: RunResult) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      try { unlinkSync(tmp); } catch { /* already gone */ }
+      resolve(result);
+    };
+
+    const child = spawn(PYTHON_BIN, [scriptPath, tmp], {
+      stdio: ["ignore", "pipe", "pipe"],
+      windowsHide: true,
+    });
+
+    timer = setTimeout(() => {
+      try { child.kill(); } catch { /* already dead */ }
+      finish({ ok: false, stdout, stderr: stderr || "python timed out after 60000ms" });
+    }, 60000);
+
+    child.stdout?.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
+    child.stderr?.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
+
+    child.on("error", (err) => {
+      finish({ ok: false, stdout, stderr: stderr || `${err.name}: ${err.message}` });
+    });
+
+    child.on("close", (code) => {
+      finish({ ok: code === 0, stdout, stderr });
+    });
+  });
 }
 
 // ---- routes ------------------------------------------------------------------
 const server = createServer(async (req, res) => {
-  const url = new URL(req.url || "/", `http://localhost:${PORT}`);
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
+  res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
+  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+
+  const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
   const path = url.pathname;
 
   if (req.method === "OPTIONS") return send(res, 204, {});
@@ -345,7 +426,7 @@ const server = createServer(async (req, res) => {
     // POST /verify-mission  { orbit, sequence, dv_kms }
     if (path === "/verify-mission" && req.method === "POST") {
       const body = await readBody(req);
-      const r = runPython(join(__dirname, "verify_mission.py"), body);
+      const r = await runPython(join(__dirname, "verify_mission.py"), body);
       if (!r.ok) return send(res, 500, { error: r.stderr || "verify failed" });
       try { return send(res, 200, JSON.parse(r.stdout)); }
       catch { return send(res, 500, { error: "bad python output", stdout: r.stdout, stderr: r.stderr }); }
@@ -354,7 +435,7 @@ const server = createServer(async (req, res) => {
     // POST /run  { scenario, seed }
     if (path === "/run" && req.method === "POST") {
       const body = await readBody(req);
-      const r = runPython(join(__dirname, "run_scenario.py"), body);
+      const r = await runPython(join(__dirname, "run_scenario.py"), body);
       if (!r.ok) return send(res, 500, { error: r.stderr || "run failed" });
       try { return send(res, 200, JSON.parse(r.stdout)); }
       catch { return send(res, 500, { error: "bad python output", stdout: r.stdout.slice(0, 2000), stderr: r.stderr.slice(0, 2000) }); }
@@ -421,12 +502,13 @@ const server = createServer(async (req, res) => {
 
     return send(res, 404, { error: "not found", path });
   } catch (e: any) {
+    if (e instanceof HttpError) return send(res, e.status, { error: e.message });
     return send(res, 500, { error: e?.message || String(e) });
   }
 });
 
-server.listen(PORT, () => {
-  console.log(`[minisim-api] listening on :${PORT}`);
+server.listen(PORT, HOST, () => {
+  console.log(`[minisim-api] listening on ${HOST}:${PORT}`);
 });
 
 function scenarioDescription(name, data): string {
