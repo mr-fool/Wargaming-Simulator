@@ -14,13 +14,16 @@ The repository is organised as a multi-part application:
 
 The browser and desktop experiences share the frontend application. Desktop mode adds the Electron shell; browser mode runs the frontend and backend as separate development processes.
 
+**Single source of truth for simulation:** the Python engine under `mini-services/minisim-api/minisim_pkg/` is the only authoritative simulation. Frontend TypeScript code does request shaping (`scenarioBuilder.ts`) and preview/demo stand-ins (`engagementSim.ts`, `defaultAirDemo.ts`), never physics or engagement resolution that user-visible results depend on.
+
 ## 2. Repository map
 
 | Path | Responsibility | Notes |
 |---|---|---|
 | `src/` | Frontend application source | Next.js/TypeScript application code. Inspect this directory for current route, component, and library names. |
-| `src/lib/engagementSim.ts` | Deterministic air/ground engagement simulation | Generic unit advance-to-standoff, targeting, detection, firing, missile flight, elimination detection, winner/losses computation. |
-| `src/lib/defaultAirDemo.ts` | Default Overwatch demo data | Scenario data (platforms, terrain, initial placements) for the default air/ground demo; delegates simulation to `engagementSim.ts`. |
+| `src/lib/scenarioBuilder.ts` | Request shaping for `/run` and `/verify-mission` | Builds the scenario JSON from editor store state (domain selection, orbit normalization, template backfill). **Not simulation.** |
+| `src/lib/engagementSim.ts` | Preview-only demo stand-in | Fake engagement used by `Viewer3D` only when a scenario has no air/ground units. Not authoritative. See top-of-file note. |
+| `src/lib/defaultAirDemo.ts` | Preview-only default Overwatch demo data | Scenario data + frames for the demo above. Not authoritative. See top-of-file note. |
 | `src/components/Viewer3D.tsx` | Replay viewer wrapper | Embeds `public/viewer.html` in an iframe, builds combined `minisim-replay-1` payloads for air/ground + space satellites, normalizes orbital elements, injects the default air demo when a space scenario has no air/ground units. |
 | `public/` | Static assets | Frontend-served assets such as `viewer.html` and `logo.svg`. |
 | `electron/` | Desktop integration | Electron-related startup and packaging code. |
