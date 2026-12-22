@@ -2,32 +2,9 @@
  * Electron main process — turns Wargaming Simulator into a desktop app.
  *
  * Run with:  npm run desktop
- *
- * What it does (in order):
- *   1. Spawns the Python-backed minisim-api server on port 3031
- *   2. Spawns the Next.js dev server on port 3000
- *   3. Waits for Next.js to respond
- *   4. Opens a native OS window (1600x1000) pointed at http://localhost:3000
- *   5. When you close the window, both child processes (and llama-server,
- *      if running) are killed cleanly
- *
- * AI integration:
- *   - Native file picker for selecting a GGUF model (via IPC, exposed by
- *     preload.cjs to the renderer as window.electronAPI).
- *   - Manages a llama-server child process on port 8080.
- *   - Model path is persisted to userData/wargaming-ai-settings.json.
- *
- * No browser tab needed — this is a real desktop app, like VS Code.
- *
- * Notes:
- *   - The env var NEXT_PUBLIC_API_BASE=http://localhost:3031 is set on the
- *     Next.js child process automatically, so you don't need .env.local.
- *   - On Windows the spawned shell uses cmd.exe; on macOS/Linux /bin/sh.
- *   - Python 3.9+ still needs to be on PATH for the backend to work.
- *   - llama-server (from llama.cpp) needs to be on PATH for AI features.
  */
 const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
-const { spawn } = require('node:child_process');
+const { spawn, execSync } = require('node:child_process');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
@@ -37,7 +14,6 @@ const BACKEND_DIR = path.join(ROOT, 'mini-services', 'minisim-api');
 const NEXT_URL = 'http://localhost:3000';
 const BACKEND_URL = 'http://localhost:3031/health';
 
-// ---- llama-server / AI config ----
 const LLAMA_PORT = 8080;
 const LLAMA_URL = `http://localhost:${LLAMA_PORT}`;
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'wargaming-ai-settings.json');
@@ -50,29 +26,31 @@ let mainWindow = null;
 let shuttingDown = false;
 
 const isWin = process.platform === 'win32';
-// On Windows, npx lives as `npx.cmd`; on Unix it's just `npx`.
 const npxCmd = isWin ? 'npx.cmd' : 'npx';
 
+// Single-instance lock — prevents overlapping `npm run desktop` runs
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+  process.exit(0);
+}
+app.on('second-instance', () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+
 function log(line) {
-  // Tag every line so you can tell which child process produced it.
   console.log(`[wargaming-sim] ${line}`);
 }
 
-// Strip non-ASCII characters (Unicode box-drawing, checkmarks, arrows) from
-// child process output so the terminal shows clean ASCII on Windows consoles
-// that default to CP437/CP1252 instead of UTF-8.
 function stripNonAscii(buf) {
   return buf.toString('utf8').replace(/[^\x20-\x7E\n\r\t]/g, '').replace(/\r\n/g, '\n');
 }
 
-/**
- * Resolve the llama-server binary.
- * On Windows, if Electron inherited a stale PATH, try the winget Links folder
- * directly before falling back to the bare executable name.
- */
 function getLlamaBinary() {
   if (!isWin) return 'llama-server';
-
   const localAppData = process.env.LOCALAPPDATA;
   if (localAppData) {
     const wingetLink = path.join(
@@ -84,8 +62,32 @@ function getLlamaBinary() {
     );
     if (fs.existsSync(wingetLink)) return wingetLink;
   }
-
   return 'llama-server.exe';
+}
+
+// ---------- Port cleanup ----------
+
+function killPort(port) {
+  try {
+    if (isWin) {
+      execSync(
+        `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }"`,
+        { stdio: 'ignore' }
+      );
+    } else {
+      const out = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }).trim();
+      if (out) {
+        for (const pid of out.split('\n')) {
+          try { process.kill(Number(pid), 'SIGKILL'); } catch {}
+        }
+      }
+    }
+  } catch {
+    // port was already free
+  }
 }
 
 // ---------- Settings persistence ----------
@@ -131,8 +133,6 @@ async function waitForLlamaHealth(timeoutMs = 120000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (await checkLlamaHealth()) return true;
-    // If the spawned process exited early (bad model path, OOM, missing DLL),
-    // stop waiting immediately instead of burning the full timeout.
     if (llamaProc === null) return false;
     await new Promise((r) => setTimeout(r, 1000));
   }
@@ -147,7 +147,6 @@ async function startLlamaServer() {
     return { ok: false, message: 'llama-server is already starting' };
   }
 
-  // Reuse an externally started llama-server if it's already healthy on 8080.
   if (await checkLlamaHealth()) {
     return { ok: true, message: 'llama-server is already running externally' };
   }
@@ -173,8 +172,6 @@ async function startLlamaServer() {
       '--host', '127.0.0.1',
     ], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      // Do NOT use shell: true here — Node will quote arguments containing
-      // spaces correctly, and winget links are real executables/symlinks.
       shell: false,
       windowsHide: true,
     });
@@ -205,8 +202,7 @@ async function startLlamaServer() {
   if (!healthy) {
     return {
       ok: false,
-      message:
-        'llama-server did not become healthy within 120s. Check terminal output for errors.',
+      message: 'llama-server did not become healthy within 120s. Check terminal output for errors.',
     };
   }
   return { ok: true, message: 'llama-server started' };
@@ -263,8 +259,6 @@ function startNext() {
   nextProc = spawn(npxCmd, ['next', 'dev', '-p', '3000'], {
     cwd: ROOT,
     shell: true,
-    // Tell the frontend to talk directly to the local backend (no Caddy needed).
-    // FORCE_COLOR=0 and NO_COLOR=1 make Next.js use plain ASCII in its output.
     env: {
       ...process.env,
       NEXT_PUBLIC_API_BASE: 'http://localhost:3031',
@@ -280,12 +274,16 @@ function startNext() {
   });
 }
 
-function waitFor(url, { timeoutMs = 60000, label = 'service' } = {}) {
+function waitFor(url, { timeoutMs = 60000, label = 'service', child = null } = {}) {
   return new Promise((resolve, reject) => {
     const start = Date.now();
     const tryReq = () => {
+      // If the child process already crashed, don't wait on a stale listener
+      if (child && child.exitCode !== null) {
+        reject(new Error(`${label} process exited with code ${child.exitCode}`));
+        return;
+      }
       const req = http.get(url, (res) => {
-        // Drain so the socket frees.
         res.resume();
         if (res.statusCode >= 200 && res.statusCode < 500) {
           resolve();
@@ -323,7 +321,6 @@ async function createWindow() {
     },
   });
 
-  // Open external links (http/https) in the user's default browser, not in-app.
   mainWindow.webContents.setWindowOpenHandler(({ url: u }) => {
     if (u.startsWith('http://') || u.startsWith('https://')) {
       shell.openExternal(u);
@@ -338,22 +335,18 @@ async function createWindow() {
 
 function killAll() {
   shuttingDown = true;
-
-  // Stop llama-server first (separate process, not part of the Next.js tree).
   stopLlamaServer();
 
   for (const proc of [nextProc, backendProc]) {
     if (!proc || proc.exitCode !== null) continue;
     try {
       if (isWin) {
-        // On Windows, kill the whole process tree (children of the spawned shell).
         spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
           shell: true,
           windowsHide: true,
         });
       } else {
         proc.kill('SIGTERM');
-        // Force-kill after 2s if it didn't die.
         setTimeout(() => {
           if (proc.exitCode === null) {
             try { proc.kill('SIGKILL'); } catch {}
@@ -364,7 +357,7 @@ function killAll() {
   }
 }
 
-// ---------- IPC handlers (exposed to renderer via preload.cjs) ----------
+// ---------- IPC handlers ----------
 
 function registerIpcHandlers() {
   ipcMain.handle('select-model-file', async () => {
@@ -408,7 +401,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('get-llama-status', async () => {
     const running = isLlamaRunning();
-    const healthy = running ? await checkLlamaHealth() : await checkLlamaHealth();
+    const healthy = await checkLlamaHealth();
     return { running, healthy, url: LLAMA_URL };
   });
 }
@@ -418,12 +411,25 @@ function registerIpcHandlers() {
 app.whenReady().then(async () => {
   registerIpcHandlers();
 
+  // Free stale ports from previous runs before spawning new servers
+  log('clearing ports 3000, 3031, 8080 ...');
+  killPort(3000);
+  killPort(3031);
+  killPort(8080);
+
+  // Give Windows a moment to release sockets after taskkill
+  await new Promise((r) => setTimeout(r, 400));
+
   startBackend();
   startNext();
 
   try {
     log('waiting for backend ...');
-    await waitFor(BACKEND_URL, { timeoutMs: 30000, label: 'backend' });
+    await waitFor(BACKEND_URL, {
+      timeoutMs: 30000,
+      label: 'backend',
+      child: backendProc,
+    });
     log('backend is up');
   } catch (e) {
     log(`backend failed to start: ${e.message}`);
@@ -432,7 +438,11 @@ app.whenReady().then(async () => {
 
   try {
     log('waiting for Next.js ...');
-    await waitFor(NEXT_URL, { timeoutMs: 90000, label: 'Next.js' });
+    await waitFor(NEXT_URL, {
+      timeoutMs: 90000,
+      label: 'Next.js',
+      child: nextProc,
+    });
     log('Next.js is up');
   } catch (e) {
     log(`Next.js failed to start: ${e.message}`);
@@ -450,7 +460,6 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', killAll);
 
-// Prevent the app from staying alive after the window closes on macOS.
 app.on('activate', () => {
   if (mainWindow === null) createWindow();
 });

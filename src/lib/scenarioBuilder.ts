@@ -1,214 +1,370 @@
-"use client";
 import {
   useStore,
   type AirUnitEntry,
   type SpaceObjectEntry,
+  type SpaceOrbit,
   type SpaceStationEntry,
-} from "./store";
+} from "@/lib/store";
 
-// Turn the editor state back into a minisim scenario dict for /run and
-// /verify-mission.
-//
-// Rule: start from the scenario file exactly as it was loaded (`base`) and
-// overwrite only what the editor manages. Everything the editor doesn't show
-// — terrain, plugins, overhead satellites, constellations, targets, settings,
-// catalogue links, per-unit behaviors — goes back to the engine untouched.
+const EARTH_RADIUS_KM = 6378.137;
 
 function clone<T>(v: T): T {
-  return v === undefined ? v : JSON.parse(JSON.stringify(v));
+  return JSON.parse(JSON.stringify(v)) as T;
 }
 
-const DEFAULT_SPACE_SETTINGS = {
-  conjunction_km: 10,
-  collision_km: 0.1,
-  debris_per_object: 8,
-  avoid_km: 2,
-  avoid_dv_kms: 0.001,
-};
-
-/** Default time a battle satellite passes overhead: 5 min, 10 min, 15 min, ... */
-export const defaultPassTime = (index: number) => 300 * (index + 1);
+/**
+ * Default overhead pass time for a satellite at a given index.
+ * Exported because Editor.tsx uses it when adding/verifying satellites.
+ */
+export function defaultPassTime(index: number): number {
+  return 300 + index * 240;
+}
 
 /**
- * Satellites in an air/ground battle use minisim's "overhead" model: each one
- * is put on an orbit that passes over the centre of the map at `pass_at_s`
- * (see minisim_pkg/minisim/overhead.py). While it is high enough above an
- * enemy unit it can detect it, and the track goes to every friendly unit
- * with comms.
+ * Convert a space-editor orbit into a format the air-ground overhead loader
+ * understands. Supports alt_km, a_km, and tle; returns null for intercept /
+ * rendezvous / malformed orbits so Python doesn't throw KeyError: 'a_km'.
  */
-function overheadSatellite(o: SpaceObjectEntry, index: number): Record<string, unknown> {
-  const orbit = o.orbit;
-  const firstSensor = (o.sensors?.[0] ?? {}) as Record<string, unknown>;
-  const spec = (o.spec?.sensor ?? {}) as Record<string, unknown>;
+function overheadOrbit(
+  orbit: SpaceOrbit | Record<string, unknown> | undefined,
+  index: number,
+): Record<string, unknown> | null {
+  if (!orbit || typeof orbit !== "object") return null;
+
+  const o = orbit as Record<string, unknown>;
+
+  if (typeof o.alt_km === "number" && Number.isFinite(o.alt_km)) {
+    return {
+      alt_km: o.alt_km,
+      inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
+      pass_at_s:
+        typeof o.pass_at_s === "number" ? o.pass_at_s : defaultPassTime(index),
+    };
+  }
+
+  if (typeof o.a_km === "number" && Number.isFinite(o.a_km)) {
+    return {
+      alt_km: Math.max(0, o.a_km - EARTH_RADIUS_KM),
+      inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
+      pass_at_s:
+        typeof o.pass_at_s === "number" ? o.pass_at_s : defaultPassTime(index),
+    };
+  }
+
+  if (o.tle !== undefined) {
+    return {
+      tle: clone(o.tle),
+      inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
+      pass_at_s:
+        typeof o.pass_at_s === "number" ? o.pass_at_s : defaultPassTime(index),
+    };
+  }
+
+  // intercept / rendezvous / unsupported orbit — skip in air-ground overheads
+  return null;
+}
+
+function overheadSatellite(
+  obj: SpaceObjectEntry,
+  index: number,
+): Record<string, unknown> | null {
+  const orbit = overheadOrbit(obj.orbit, index);
+  if (!orbit) return null;
+
+  const firstSensor = (obj.sensors?.[0] ?? {}) as Record<string, unknown>;
+  const specSensor = (obj.spec?.sensor ?? {}) as Record<string, unknown>;
+
   return {
-    name: o.name,
-    side: o.side,
-    orbit:
-      orbit.alt_km !== undefined
-        ? {
-            alt_km: orbit.alt_km,
-            inc_deg: orbit.inc_deg ?? 0,
-            pass_at_s: typeof orbit.pass_at_s === "number" ? orbit.pass_at_s : defaultPassTime(index),
-          }
-        : clone(orbit), // TLE / elements: used as given
+    name: obj.name,
+    side: obj.side,
+    orbit,
     sensor: {
-      min_elev_deg: o.payload?.min_elev_deg ?? 30,
+      min_elev_deg: obj.payload?.min_elev_deg ?? 30,
       domains: ["ground"],
-      p_detect: (firstSensor.p_detect as number | undefined) ?? 0.8,
-      scan_s: 10,
-      ...spec,
+      p_detect:
+        typeof firstSensor.p_detect === "number" ? firstSensor.p_detect : 0.8,
+      scan_s:
+        typeof firstSensor.scan_s === "number" ? firstSensor.scan_s : 10,
+      ...specSensor,
     },
   };
 }
 
-export function buildAirGroundScenario(opts: {
-  name: string;
-  width: number;
-  height: number;
-  end_time: number;
-  dt: number;
-  units: AirUnitEntry[];
-  satellites?: SpaceObjectEntry[];
-  base?: Record<string, unknown> | null;
-}): Record<string, unknown> {
-  const { name, width, height, end_time, dt, units } = opts;
-  const base = clone(opts.base ?? {}) as Record<string, unknown>;
-  delete base.templates;
-  delete base.platforms;
-  delete base.domain;
+/**
+ * Normalize an orbit for the space engine. Supports intercept, alt_km, a_km,
+ * or TLE, falling back to a safe 800 km LEO circular orbit.
+ */
+function spaceOrbit(
+  orbit: SpaceOrbit | Record<string, unknown> | undefined,
+): Record<string, unknown> {
+  const o = (orbit ?? {}) as Record<string, unknown>;
 
-  // Each unit gets its OWN template (keyed by unit id) so per-unit edits to
-  // sensors, weapons, HP, comms, behaviors etc. all reach the engine.
-  const templates: Record<string, Record<string, unknown>> = {};
-  const platforms = units.map((u) => {
-    const tplKey = `${u.presetKey}__${u.id}`;
-    const tpl = clone(u.template) as Record<string, unknown>;
-    if (u.speed_kms !== undefined) tpl.max_speed = u.speed_kms;
-    if (u.altitude_km !== undefined) tpl.altitude = u.altitude_km;
-    templates[tplKey] = tpl;
-
-    const spec: Record<string, unknown> = {
-      template: tplKey,
-      name: u.name,
-      side: u.side,
-      pos: [u.pos[0], u.pos[1]],
-      heading: u.heading_deg,
-    };
-    if (u.altitude_km !== undefined) spec.altitude = u.altitude_km;
-    if (u.waypoints && u.waypoints.length) spec.waypoints = clone(u.waypoints);
-    return spec;
-  });
-
-  // Satellites added in the Space tab fly over the battle, alongside any the
-  // scenario file already has (overwatch's "Argus", for example).
-  const sats = opts.satellites ?? [];
-  if (sats.length) {
-    const fileSpace = (base.space ?? {}) as { origin?: unknown; satellites?: unknown[] };
-    base.space = {
-      ...fileSpace,
-      origin: fileSpace.origin ?? { lat: 35, lon: 45 },
-      satellites: [...(fileSpace.satellites ?? []), ...sats.map(overheadSatellite)],
+  if (o.intercept && typeof o.intercept === "object") {
+    return {
+      intercept: clone(o.intercept),
+      inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
+      raan_deg: typeof o.raan_deg === "number" ? o.raan_deg : 0,
+      u_deg: typeof o.u_deg === "number" ? o.u_deg : 0,
     };
   }
 
-  return {
-    ...base,
-    name,
-    world: { ...((base.world as Record<string, unknown>) ?? {}), width, height },
-    dt,
-    end_time,
-    templates,
-    platforms,
-  };
-}
+  if (typeof o.alt_km === "number" && Number.isFinite(o.alt_km)) {
+    return {
+      alt_km: o.alt_km,
+      inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
+      raan_deg: typeof o.raan_deg === "number" ? o.raan_deg : 0,
+      u_deg: typeof o.u_deg === "number" ? o.u_deg : 0,
+    };
+  }
 
-export function spaceObjectSpec(o: SpaceObjectEntry): Record<string, unknown> {
-  const out = clone(o.spec ?? {}) as Record<string, unknown>;
-  if (o.from_catalogue) out.from_catalogue = o.from_catalogue;
-  out.name = o.name;
-  out.side = o.side;
-  out.orbit = clone(o.orbit);
-  if (o.kind) out.kind = o.kind;
-  const set = (key: string, v: unknown) => {
-    if (v === undefined || v === null || (Array.isArray(v) && v.length === 0)) delete out[key];
-    else out[key] = clone(v);
-  };
-  set("dv_kms", o.dv_kms);
-  set("avoid", o.avoid);
-  set("signature", o.signature);
-  set("payload", o.payload);
-  set("sensors", o.sensors);
-  set("sequence", o.sequence);
-  return out;
-}
+  if (typeof o.a_km === "number" && Number.isFinite(o.a_km)) {
+    return {
+      a_km: o.a_km,
+      inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
+      raan_deg: typeof o.raan_deg === "number" ? o.raan_deg : 0,
+      u_deg: typeof o.u_deg === "number" ? o.u_deg : 0,
+    };
+  }
 
-export function buildSpaceScenario(opts: {
-  name: string;
-  end_time: number;
-  dt: number;
-  objects: SpaceObjectEntry[];
-  stations: SpaceStationEntry[];
-  base?: Record<string, unknown> | null;
-}): Record<string, unknown> {
-  const { name, end_time, dt, objects, stations } = opts;
-  const base = clone(opts.base ?? {}) as Record<string, unknown>;
-  const out: Record<string, unknown> = {
-    ...base,
-    domain: "space",
-    name,
-    dt,
-    end_time,
-    settings: base.settings ?? DEFAULT_SPACE_SETTINGS,
-    targets: base.targets ?? [],
-    objects: objects.map(spaceObjectSpec),
-    stations: stations.map((s) => ({
-      ...(clone(s.spec ?? {}) as Record<string, unknown>),
-      name: s.name,
-      side: s.side,
-      lat: s.lat,
-      lon: s.lon,
-      sensors: clone(s.sensors),
-    })),
-  };
-  if (objects.some((o) => o.from_catalogue) && !out.catalogue) out.catalogue = "catalogue.json";
-  return out;
-}
+  if (o.tle !== undefined) {
+    return {
+      tle: clone(o.tle),
+      inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
+      raan_deg: typeof o.raan_deg === "number" ? o.raan_deg : 0,
+      u_deg: typeof o.u_deg === "number" ? o.u_deg : 0,
+    };
+  }
 
-/** The space part of the editor state as a space scenario (used by Verify Mission). */
-export function buildCurrentSpaceScenario(): Record<string, unknown> {
-  const s = useStore.getState();
-  return buildSpaceScenario({
-    name: s.scenarioTitle || s.scenarioName,
-    end_time: s.domain === "space" ? s.end_time : 7200,
-    dt: s.domain === "space" ? s.dt : 10,
-    objects: s.spaceObjects,
-    stations: s.spaceStations,
-    base: s.baseScenario?.domain === "space" ? s.baseScenario : null,
-  });
+  return { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 };
 }
 
 /**
- * The scenario as it stands in the editor right now.
- *
- * What gets simulated depends on what has been added, not on which tab is
- * open: if there are any aircraft or ground units, it is a battle, and any
- * satellites fly over it. With only satellites and stations, it is a space
- * scenario.
+ * Build a space-domain scenario. Exported for Editor.tsx verify-mission /
+ * space editing paths.
  */
-export function buildCurrentScenario(): Record<string, unknown> {
-  const s = useStore.getState();
-  const battle =
-    s.airUnits.length > 0 ||
-    (s.spaceObjects.length === 0 && s.spaceStations.length === 0 && s.domain === "air-ground");
-  if (!battle) return buildCurrentSpaceScenario();
-  return buildAirGroundScenario({
-    name: s.scenarioTitle || s.scenarioName,
-    width: s.worldWidth,
-    height: s.worldHeight,
-    end_time: s.domain === "space" ? 3600 : s.end_time,
-    dt: s.domain === "space" ? 2 : s.dt,
-    units: s.airUnits,
-    satellites: s.spaceObjects,
-    base: s.baseScenario?.domain === "space" ? null : s.baseScenario,
+export function buildCurrentSpaceScenario(): Record<string, unknown> {
+  const state = useStore.getState();
+  const base =
+    state.baseScenario &&
+    (state.baseScenario as Record<string, unknown>).domain === "space"
+      ? clone(state.baseScenario as Record<string, unknown>)
+      : {
+          domain: "space",
+          name: state.scenarioName || "Space Scenario",
+          dt: 10,
+          end_time: 7200,
+          settings: {
+            conjunction_km: 10,
+            collision_km: 0.1,
+            debris_per_object: 8,
+            avoid_km: 2,
+            avoid_dv_kms: 0.001,
+          },
+          targets: [],
+        };
+
+  const objects = state.spaceObjects.map((obj) => {
+    const spec = (obj.spec ?? {}) as Record<string, unknown>;
+    const out: Record<string, unknown> = {
+      ...spec,
+      name: obj.name,
+      side: obj.side,
+      kind: obj.kind ?? spec.kind ?? "satellite",
+      orbit: spaceOrbit(obj.orbit),
+      dv_kms: obj.dv_kms ?? spec.dv_kms ?? 0.1,
+      avoid: obj.avoid ?? spec.avoid ?? false,
+      signature: obj.signature ?? spec.signature ?? 1.0,
+      payload: obj.payload ?? spec.payload ?? null,
+      sequence: clone(obj.sequence ?? []),
+      sensors: clone(obj.sensors ?? []),
+    };
+
+    if (obj.from_catalogue) {
+      out.from_catalogue = obj.from_catalogue;
+    } else {
+      delete out.from_catalogue;
+    }
+
+    return out;
   });
+
+  const stations = state.spaceStations.map((st: SpaceStationEntry) => {
+    const spec = (st.spec ?? {}) as Record<string, unknown>;
+    return {
+      ...spec,
+      name: st.name,
+      side: st.side,
+      lat: st.lat,
+      lon: st.lon,
+      sensors: clone(st.sensors ?? []),
+    };
+  });
+
+  const baseDt =
+    typeof base.dt === "number"
+      ? base.dt
+      : typeof (state as Record<string, unknown>).dt === "number"
+        ? ((state as unknown as { dt: number }).dt)
+        : 10;
+  const baseEnd =
+    typeof base.end_time === "number"
+      ? base.end_time
+      : typeof (state as Record<string, unknown>).end_time === "number"
+        ? ((state as unknown as { end_time: number }).end_time)
+        : 7200;
+
+  return {
+    ...base,
+    domain: "space",
+    name:
+      state.scenarioName ||
+      (base.name as string) ||
+      "Space Scenario",
+    dt: baseDt,
+    end_time: baseEnd,
+    objects,
+    stations,
+  };
+}
+
+function buildAirGroundScenario(): Record<string, unknown> {
+  const state = useStore.getState();
+
+  const baseIsAirGround =
+    state.baseScenario &&
+    (state.baseScenario as Record<string, unknown>).domain !== "space";
+
+  const base: Record<string, unknown> = baseIsAirGround
+    ? clone(state.baseScenario as Record<string, unknown>)
+    : {
+        domain: "air-ground",
+        name: state.scenarioName || "Air/Ground Scenario",
+        dt: 2,
+        end_time: 3600,
+        world: { width: 300, height: 200 },
+        templates: {},
+        platforms: [],
+        satellites: [],
+        stations: [],
+      };
+
+  const templates: Record<string, Record<string, unknown>> = {
+    ...((base.templates as Record<string, Record<string, unknown>>) ?? {}),
+  };
+
+  const usedKeys = new Set<string>();
+  const platforms = state.airUnits.map((u: AirUnitEntry) => {
+    let tplKey = u.presetKey || "unit";
+    const existing = templates[tplKey];
+
+    if (
+      existing &&
+      usedKeys.has(tplKey) &&
+      JSON.stringify(existing) !== JSON.stringify(u.template)
+    ) {
+      let suffix = 2;
+      while (templates[`${tplKey}-${suffix}`]) suffix++;
+      tplKey = `${tplKey}-${suffix}`;
+    }
+
+    usedKeys.add(tplKey);
+    templates[tplKey] = clone(u.template);
+
+    const platform: Record<string, unknown> = {
+      name: u.name,
+      side: u.side,
+      template: tplKey,
+      pos: [u.pos[0], u.pos[1]],
+    };
+
+    if (u.altitude_km !== undefined) platform.altitude = u.altitude_km;
+    if (u.heading_deg !== undefined) platform.heading = u.heading_deg;
+    if (u.speed_kms !== undefined) platform.speed = u.speed_kms;
+    if (u.waypoints !== undefined) platform.waypoints = clone(u.waypoints);
+
+    return platform;
+  });
+
+  let satellites: Record<string, unknown>[];
+
+  if (state.spaceObjects.length > 0) {
+    satellites = state.spaceObjects
+      .map((obj, idx) => overheadSatellite(obj, idx))
+      .filter((s): s is Record<string, unknown> => s !== null);
+  } else if (Array.isArray(base.satellites)) {
+    satellites = clone(base.satellites as Record<string, unknown>[]);
+  } else {
+    satellites = [];
+  }
+
+  const stations = state.spaceStations.map((st) => {
+    const spec = (st.spec ?? {}) as Record<string, unknown>;
+    return {
+      ...spec,
+      name: st.name,
+      side: st.side,
+      lat: st.lat,
+      lon: st.lon,
+      sensors: clone(st.sensors ?? []),
+    };
+  });
+
+  const baseWorld = (base.world as Record<string, unknown>) ?? {};
+  const stateAny = state as unknown as Record<string, unknown>;
+
+  const width =
+    typeof stateAny.worldWidth === "number"
+      ? (stateAny.worldWidth as number)
+      : typeof baseWorld.width === "number"
+        ? (baseWorld.width as number)
+        : 300;
+
+  const height =
+    typeof stateAny.worldHeight === "number"
+      ? (stateAny.worldHeight as number)
+      : typeof baseWorld.height === "number"
+        ? (baseWorld.height as number)
+        : 200;
+
+  const baseDt =
+    typeof base.dt === "number"
+      ? base.dt
+      : typeof stateAny.dt === "number"
+        ? (stateAny.dt as number)
+        : 2;
+
+  const baseEnd =
+    typeof base.end_time === "number"
+      ? base.end_time
+      : typeof stateAny.end_time === "number"
+        ? (stateAny.end_time as number)
+        : 3600;
+
+  return {
+    ...base,
+    domain: "air-ground",
+    name:
+      state.scenarioName ||
+      (base.name as string) ||
+      "Air/Ground Scenario",
+    dt: baseDt,
+    end_time: baseEnd,
+    world: {
+      ...baseWorld,
+      width,
+      height,
+    },
+    templates,
+    platforms,
+    satellites,
+    stations,
+  };
+}
+
+export function buildCurrentScenario(): Record<string, unknown> {
+  const state = useStore.getState();
+  if (state.domain === "space") {
+    return buildCurrentSpaceScenario();
+  }
+  return buildAirGroundScenario();
 }
