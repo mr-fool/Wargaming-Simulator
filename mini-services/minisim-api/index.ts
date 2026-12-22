@@ -256,7 +256,12 @@ function runPython(scriptPath: string, payload: any): { ok: boolean; stdout: str
   writeFileSync(tmp, JSON.stringify(payload));
   const r = spawnSync(PYTHON_BIN, [scriptPath, tmp], { encoding: "utf8", timeout: 60000 });
   try { unlinkSync(tmp); } catch { /* already gone */ }
-  return { ok: r.status === 0, stdout: r.stdout || "", stderr: r.stderr || "" };
+  const spawnErr = r.error ? `${r.error.name}: ${r.error.message}` : "";
+  return {
+    ok: r.status === 0,
+    stdout: r.stdout || "",
+    stderr: r.stderr || spawnErr,
+  };
 }
 
 // ---- routes ------------------------------------------------------------------

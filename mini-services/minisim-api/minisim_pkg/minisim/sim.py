@@ -256,6 +256,9 @@ class Platform:
 class Simulation:
     def __init__(self, width=300, height=200, dt=2.0, end_time=3600,
                  seed=None, name="scenario", terrain=None):
+        if (isinstance(dt, bool) or not isinstance(dt, (int, float))
+                or not math.isfinite(dt) or dt <= 0):
+            raise ValueError(f"dt must be a positive finite number, got {dt!r}")
         self.name = name
         self.width, self.height = width, height
         self.dt = dt
