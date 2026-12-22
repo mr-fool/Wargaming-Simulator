@@ -52,8 +52,6 @@ let shuttingDown = false;
 const isWin = process.platform === 'win32';
 // On Windows, npx lives as `npx.cmd`; on Unix it's just `npx`.
 const npxCmd = isWin ? 'npx.cmd' : 'npx';
-// llama.cpp binary name differs on Windows.
-const llamaBinary = isWin ? 'llama-server.exe' : 'llama-server';
 
 function log(line) {
   // Tag every line so you can tell which child process produced it.
@@ -65,6 +63,29 @@ function log(line) {
 // that default to CP437/CP1252 instead of UTF-8.
 function stripNonAscii(buf) {
   return buf.toString('utf8').replace(/[^\x20-\x7E\n\r\t]/g, '').replace(/\r\n/g, '\n');
+}
+
+/**
+ * Resolve the llama-server binary.
+ * On Windows, if Electron inherited a stale PATH, try the winget Links folder
+ * directly before falling back to the bare executable name.
+ */
+function getLlamaBinary() {
+  if (!isWin) return 'llama-server';
+
+  const localAppData = process.env.LOCALAPPDATA;
+  if (localAppData) {
+    const wingetLink = path.join(
+      localAppData,
+      'Microsoft',
+      'WinGet',
+      'Links',
+      'llama-server.exe'
+    );
+    if (fs.existsSync(wingetLink)) return wingetLink;
+  }
+
+  return 'llama-server.exe';
 }
 
 // ---------- Settings persistence ----------
@@ -110,6 +131,9 @@ async function waitForLlamaHealth(timeoutMs = 120000) {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (await checkLlamaHealth()) return true;
+    // If the spawned process exited early (bad model path, OOM, missing DLL),
+    // stop waiting immediately instead of burning the full timeout.
+    if (llamaProc === null) return false;
     await new Promise((r) => setTimeout(r, 1000));
   }
   return false;
@@ -123,6 +147,11 @@ async function startLlamaServer() {
     return { ok: false, message: 'llama-server is already starting' };
   }
 
+  // Reuse an externally started llama-server if it's already healthy on 8080.
+  if (await checkLlamaHealth()) {
+    return { ok: true, message: 'llama-server is already running externally' };
+  }
+
   const settings = readSettings();
   const modelPath = settings.llamaModelPath;
 
@@ -134,7 +163,8 @@ async function startLlamaServer() {
   }
 
   llamaStarting = true;
-  log(`starting llama-server with model: ${modelPath}`);
+  const llamaBinary = getLlamaBinary();
+  log(`starting llama-server (${llamaBinary}) with model: ${modelPath}`);
 
   try {
     llamaProc = spawn(llamaBinary, [
@@ -143,10 +173,14 @@ async function startLlamaServer() {
       '--host', '127.0.0.1',
     ], {
       stdio: ['ignore', 'pipe', 'pipe'],
-      shell: isWin,
+      // Do NOT use shell: true here — Node will quote arguments containing
+      // spaces correctly, and winget links are real executables/symlinks.
+      shell: false,
+      windowsHide: true,
     });
   } catch (e) {
     llamaStarting = false;
+    llamaProc = null;
     return { ok: false, message: `Failed to spawn llama-server: ${e.message}` };
   }
 
@@ -171,7 +205,8 @@ async function startLlamaServer() {
   if (!healthy) {
     return {
       ok: false,
-      message: 'llama-server did not become healthy within 120s. Check terminal output for errors.',
+      message:
+        'llama-server did not become healthy within 120s. Check terminal output for errors.',
     };
   }
   return { ok: true, message: 'llama-server started' };
@@ -183,7 +218,10 @@ function stopLlamaServer() {
   }
   try {
     if (isWin) {
-      spawn('taskkill', ['/PID', String(llamaProc.pid), '/T', '/F'], { shell: true });
+      spawn('taskkill', ['/PID', String(llamaProc.pid), '/T', '/F'], {
+        windowsHide: true,
+        shell: false,
+      });
     } else {
       llamaProc.kill('SIGTERM');
       setTimeout(() => {
@@ -309,7 +347,10 @@ function killAll() {
     try {
       if (isWin) {
         // On Windows, kill the whole process tree (children of the spawned shell).
-        spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { shell: true });
+        spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], {
+          shell: true,
+          windowsHide: true,
+        });
       } else {
         proc.kill('SIGTERM');
         // Force-kill after 2s if it didn't die.
@@ -367,7 +408,7 @@ function registerIpcHandlers() {
 
   ipcMain.handle('get-llama-status', async () => {
     const running = isLlamaRunning();
-    const healthy = running ? await checkLlamaHealth() : false;
+    const healthy = running ? await checkLlamaHealth() : await checkLlamaHealth();
     return { running, healthy, url: LLAMA_URL };
   });
 }

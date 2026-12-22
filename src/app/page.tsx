@@ -7,6 +7,7 @@ import type { ScenarioSummary, Preset, RunResult } from "@/lib/types";
 import { ProjectTree } from "@/components/ProjectTree";
 import { Editor } from "@/components/Editor";
 import { Viewer3D } from "@/components/Viewer3D";
+import AISettings from "@/components/AISettings";
 import { Play, Loader2, AlertTriangle } from "lucide-react";
 
 export default function Home() {
@@ -36,9 +37,6 @@ export default function Home() {
   const setRunResult = useStore((s) => s.setRunResult);
 
   // ---- load a scenario file into the editor ----
-  // Reads the file from the backend, turns its objects/units into editor
-  // entries, and keeps the original file (baseScenario) so Run can send back
-  // everything the editor doesn't show.
   async function loadScenario(name: string, list?: ScenarioSummary[]) {
     const currentPresets = useStore.getState().presets;
     try {
@@ -60,8 +58,6 @@ export default function Home() {
       });
 
       if (isSpace) {
-        // Catalogue objects only carry a name in the scenario file; look up
-        // the real entry so the editor shows the object's actual orbit.
         const rawObjects = (data.objects as Record<string, unknown>[]) || [];
         let catalogue: Record<string, Record<string, unknown>> = {};
         if (rawObjects.some((o) => o.from_catalogue)) {
@@ -113,13 +109,10 @@ export default function Home() {
         const platforms = (data.platforms as Record<string, unknown>[]) || [];
         const units: AirUnitEntry[] = platforms.map((p) => {
           const tplName = p.template as string;
-          // Fold the platform's own keys (behaviors, fuel, home, ...) into a
-          // private copy of its template: the loader applies platform keys
-          // on top of the template, so this is what the engine would use.
           const { name, side, pos, template: _t, altitude, heading, waypoints, ...own } = p;
           void _t;
           const tpl: Record<string, unknown> = { ...(templates[tplName] || {}), ...own };
-          if (tpl.kind === undefined && tplName) tpl.kind = tplName;   // loader's default
+          if (tpl.kind === undefined && tplName) tpl.kind = tplName;
           const presetKey = guessPresetKey(tpl, currentPresets);
           const xyz = (pos as number[]) || [0, 0];
           return {
@@ -129,7 +122,7 @@ export default function Home() {
             side: (side as "blue" | "red") || "blue",
             pos: [xyz[0], xyz[1]] as [number, number],
             altitude_km: (altitude as number | undefined) ?? (xyz.length > 2 ? xyz[2] : undefined),
-            heading_deg: (heading as number) ?? 0,       // engine default
+            heading_deg: (heading as number) ?? 0,
             speed_kms: tpl.max_speed as number | undefined,
             waypoints: waypoints as number[][] | undefined,
             template: tpl,
@@ -143,7 +136,6 @@ export default function Home() {
           selectedId: units[0]?.id ?? null,
         });
       }
-      // clear run result when switching scenario
       setRunResult(null);
     } catch (e: unknown) {
       setBootError(e instanceof Error ? e.message : String(e));
@@ -157,7 +149,6 @@ export default function Home() {
         const [sc, pr] = await Promise.all([api.listScenarios(), api.getPresets()]);
         setScenarios(sc);
         setPresets(pr);
-        // load orbital_watch by default so the UI isn't empty
         await loadScenario("orbital_watch", sc);
       } catch (e: unknown) {
         setBootError(e instanceof Error ? e.message : String(e));
@@ -206,7 +197,6 @@ export default function Home() {
           useStore.setState({ selectedId: st.id });
         }
       } else {
-        // air-ground
         const tpl = JSON.parse(JSON.stringify(p.template)) as Record<string, unknown>;
         const u: AirUnitEntry = {
           id: uid("u"),
@@ -265,7 +255,7 @@ export default function Home() {
       if (e.key !== "Enter") return;
       const t = e.target as HTMLElement;
       if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.tagName === "SELECT" || t.isContentEditable)) {
-        return; // let form fields keep their behavior
+        return;
       }
       if (!isRunning) {
         e.preventDefault();
@@ -292,7 +282,6 @@ export default function Home() {
     return { text: `scenario: ${scenarioName} — press Run (or Enter) to simulate`, color: "text-[#7a8699]" };
   }, [bootError, scenariosLoading, isRunning, runError, runResult, scenarioName]);
 
-
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0b0f1a] text-[#d6dde8] overflow-hidden">
       {/* ===== top bar ===== */}
@@ -311,15 +300,18 @@ export default function Home() {
           </span>
         </div>
         <div className="flex-1" />
-        <button
-          onClick={() => void runScenario()}
-          disabled={isRunning}
-          className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#1f8a70] text-[#0b0f1a] text-[11px] font-semibold hover:bg-[#1f8a70]/90 disabled:opacity-50"
-          title="Run the scenario (or press Enter)"
-        >
-          {isRunning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
-          {isRunning ? "Running…" : "Run"}
-        </button>
+        <div className="flex items-center gap-2">
+          <AISettings />
+          <button
+            onClick={() => void runScenario()}
+            disabled={isRunning}
+            className="flex items-center gap-1.5 px-3 py-1 rounded bg-[#1f8a70] text-[#0b0f1a] text-[11px] font-semibold hover:bg-[#1f8a70]/90 disabled:opacity-50"
+            title="Run the scenario (or press Enter)"
+          >
+            {isRunning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+            {isRunning ? "Running…" : "Run"}
+          </button>
+        </div>
       </header>
 
       {/* ===== three-panel body ===== */}
@@ -337,7 +329,6 @@ export default function Home() {
         {/* center: 3D viewer (embedded original minisim Replay) */}
         <main className="relative bg-[#05080f] grid-bg min-h-0">
           <Viewer3D result={runResult} />
-          {/* running overlay */}
           {isRunning && (
             <div className="absolute inset-0 bg-[#0b0f1a]/60 flex items-center justify-center pointer-events-none">
               <div className="text-center">
@@ -360,13 +351,11 @@ export default function Home() {
 // ---- helpers ----------------------------------------------------------------
 function guessPresetKey(tpl: Record<string, unknown>, presets: Record<string, Preset> | null): string {
   if (!presets) return "mig-29";
-  // pick the preset whose template best matches the platform's kind/symbol
   const kind = tpl.kind as string | undefined;
   const symbol = tpl.symbol as string | undefined;
   for (const [k, p] of Object.entries(presets)) {
     if (p.template.kind === kind) return k;
   }
-  // fallback by symbol
   for (const [k, p] of Object.entries(presets)) {
     if ((p.template as Record<string, unknown>).symbol === symbol) return k;
   }

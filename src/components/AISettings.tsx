@@ -22,7 +22,7 @@ declare global {
   }
 }
 
-export default function AISettings({ inline = false }: { inline?: boolean }) {
+export function AISettings() {
   const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [modelPath, setModelPath] = useState<string | null>(null);
@@ -96,23 +96,25 @@ export default function AISettings({ inline = false }: { inline?: boolean }) {
 
   if (!isElectron) return null;
 
-  // If placed in layout.tsx (not inline), anchor near top bar left of Run button.
-  const triggerPosition = inline ? '' : 'fixed top-1.5 right-28 z-50';
-
   return (
     <>
-      {!open && (
-        <button
-          onClick={() => setOpen(true)}
-          className={`${triggerPosition} rounded bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow hover:bg-blue-500`}
-        >
-          AI Settings
-        </button>
-      )}
+      <button
+        onClick={() => setOpen(true)}
+        className="flex items-center gap-1 px-2.5 py-1 rounded border border-[#243049] bg-[#161c2e] text-[#d6dde8] text-[11px] hover:bg-[#1e263d]"
+        title="Configure local AI model"
+      >
+        AI Settings
+      </button>
 
       {open && (
-        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-md space-y-4 rounded-lg border border-neutral-700 bg-neutral-950 p-4 shadow-2xl">
+        <div
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 p-4"
+          onClick={() => setOpen(false)}
+        >
+          <div
+            className="w-full max-w-md space-y-4 rounded-lg border border-neutral-700 bg-neutral-950 p-4 shadow-2xl"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="flex items-center justify-between">
               <h2 className="text-base font-semibold text-neutral-100">
                 Local AI Model
@@ -201,3 +203,5 @@ export default function AISettings({ inline = false }: { inline?: boolean }) {
     </>
   );
 }
+
+export default AISettings;
