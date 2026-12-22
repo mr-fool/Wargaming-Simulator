@@ -15,6 +15,41 @@ const rad = (d: number) => d * (Math.PI / 180);
 const num = (v: unknown, fallback: number) =>
   typeof v === "number" && Number.isFinite(v) ? v : fallback;
 
+const VALID_ICONS = new Set([
+  "fighter",
+  "drone",
+  "scout",
+  "jammer",
+  "radar",
+  "launcher",
+  "default",
+]);
+
+function resolveAirIcon(
+  tpl: Record<string, unknown>,
+  presetKey?: string,
+): string {
+  const candidates = [tpl.icon, tpl.kind, presetKey];
+  for (const c of candidates) {
+    if (typeof c === "string") {
+      const k = c.toLowerCase();
+      if (VALID_ICONS.has(k)) return k;
+    }
+  }
+  const key = `${presetKey ?? ""} ${tpl.kind ?? ""}`.toLowerCase();
+  if (key.includes("mig") || key.includes("f-16") || key.includes("fighter")) {
+    return "fighter";
+  }
+  if (key.includes("geran") || key.includes("wasp") || key.includes("drone")) {
+    return "drone";
+  }
+  if (key.includes("scout")) return "scout";
+  if (key.includes("crow") || key.includes("jammer")) return "jammer";
+  if (key.includes("radar")) return "radar";
+  if (key.includes("launcher") || key.includes("sam")) return "launcher";
+  return "default";
+}
+
 function toViewerOrbit(raw: unknown) {
   const o = (raw ?? {}) as Record<string, unknown>;
 
@@ -119,29 +154,47 @@ function buildCombinedShell(opts: {
     terrain = agReplay.terrain ?? terrain;
   } else if (Array.isArray(airUnits) && airUnits.length) {
     const pFrame: any[] = [];
-    platforms = airUnits.map((u, i) => {
+    platforms = airUnits.map((u: any, i: number) => {
       const key = u.presetKey || `unit-${i}`;
-      templates[key] = u.template ?? {};
+      const tpl = (u.template ?? {}) as Record<string, unknown>;
+      templates[key] = tpl;
+
+      const icon = resolveAirIcon(tpl, u.presetKey);
+      const domain =
+        (typeof tpl.domain === "string" ? tpl.domain : undefined) ??
+        (icon === "radar" || icon === "launcher" ? "ground" : "air");
+      const isGround = domain === "ground";
+
       pFrame.push([
         u.pos?.[0] ?? 0,
         u.pos?.[1] ?? 0,
-        u.altitude_km ?? 1,
+        isGround ? 0 : (u.altitude_km ?? 1),
         u.heading_deg ?? 0,
         1,
         0,
-        1,
-        1,
+        isGround ? 2 : 1,
+        isGround ? -1 : 1,
       ]);
+
       return {
         name: u.name,
         side: u.side ?? "blue",
         template: key,
         pos: u.pos ?? [0, 0],
+
+        // Flattened fields the replay viewer expects.
+        kind: (typeof tpl.kind === "string" ? tpl.kind : undefined) ?? icon,
+        icon,
+        domain,
+        comms_km:
+          typeof tpl.comms_km === "number" ? tpl.comms_km : 150,
+        mobile:
+          typeof tpl.mobile === "boolean" ? tpl.mobile : !isGround,
       };
     });
     frames = [{ t: 0, p: pFrame, d: [], s: [] }];
     sides = Array.from(
-      new Set(airUnits.map((u) => u.side).filter(Boolean)),
+      new Set(airUnits.map((u: any) => u.side).filter(Boolean)),
     ) as string[];
   }
 

@@ -123,7 +123,7 @@ export default function Home() {
           void _t;
           const tpl: Record<string, unknown> = { ...(templates[tplName] || {}), ...own };
           if (tpl.kind === undefined && tplName) tpl.kind = tplName;
-          const presetKey = guessPresetKey(tpl, currentPresets);
+          const presetKey = guessPresetKey(tpl, name as string, currentPresets);
           const xyz = (pos as number[]) || [0, 0];
           return {
             id: uid("u"),
@@ -399,15 +399,67 @@ export default function Home() {
 }
 
 // ---- helpers ----------------------------------------------------------------
-function guessPresetKey(tpl: Record<string, unknown>, presets: Record<string, Preset> | null): string {
+/**
+ * Identify the preset for a loaded air/ground platform.
+ *
+ * Identity-first matching: unit name (e.g. "f-16-7", "mig-29-1") is the
+ * strongest signal. Kind alone is NOT unique — both MiG-29 and F-16 are
+ * "fighter", so a kind-only match would collapse distinct fighters onto the
+ * first preset with that kind (mig-29).
+ */
+function guessPresetKey(
+  tpl: Record<string, unknown>,
+  unitName: string | undefined,
+  presets: Record<string, Preset> | null,
+): string {
   if (!presets) return "mig-29";
-  const kind = tpl.kind as string | undefined;
-  const symbol = tpl.symbol as string | undefined;
-  for (const [k, p] of Object.entries(presets)) {
-    if (p.template.kind === kind) return k;
+
+  const entries = Object.entries(presets);
+  const nameLc = (unitName ?? "").toLowerCase();
+  const tplName = String(tpl.name ?? "").toLowerCase();
+  const kind = String(tpl.kind ?? "").toLowerCase();
+  const symbol = String(tpl.symbol ?? "").toLowerCase();
+  const icon = String(tpl.icon ?? "").toLowerCase();
+
+  // 1) unit name or template name contains the preset key
+  const nameHaystack = `${nameLc} ${tplName}`;
+  if (nameHaystack.trim()) {
+    // longest preset keys first so "comm-link" matches before "comm"
+    const byLength = [...entries].sort((a, b) => b[0].length - a[0].length);
+    for (const [k] of byLength) {
+      const kl = k.toLowerCase();
+      if (nameHaystack.includes(kl)) return k;
+    }
   }
-  for (const [k, p] of Object.entries(presets)) {
-    if ((p.template as Record<string, unknown>).symbol === symbol) return k;
+
+  // 2) exact symbol match
+  if (symbol) {
+    for (const [k, p] of entries) {
+      const s = String((p.template as Record<string, unknown>).symbol ?? "").toLowerCase();
+      if (s && s === symbol) return k;
+    }
   }
+
+  // 3) exact icon match, only if unambiguous
+  if (icon) {
+    const iconMatches = entries.filter(
+      ([, p]) => String((p.template as Record<string, unknown>).icon ?? "").toLowerCase() === icon,
+    );
+    if (iconMatches.length === 1) return iconMatches[0][0];
+  }
+
+  // 4) exact kind match, only if unambiguous
+  if (kind) {
+    const kindMatches = entries.filter(
+      ([, p]) => String((p.template as Record<string, unknown>).kind ?? "").toLowerCase() === kind,
+    );
+    if (kindMatches.length === 1) return kindMatches[0][0];
+    // if ambiguous (both mig-29 and f-16 are "fighter"), keep falling through;
+    // prefer a preset whose key starts with the kind prefix
+    for (const [k] of kindMatches) {
+      if (k.toLowerCase().startsWith(kind.slice(0, 3))) return k;
+    }
+  }
+
   return "mig-29";
 }
