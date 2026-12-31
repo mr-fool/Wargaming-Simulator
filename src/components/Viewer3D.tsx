@@ -278,10 +278,14 @@ export function Viewer3D({ result, onReady }: Props) {
   const postShell = useCallback((payload: any) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
+    // The viewer is served from our own origin, so messages are addressed to
+    // that origin only. "*" would let any document that ever occupies the
+    // frame receive the whole replay payload.
+    const target = window.location.origin;
     try {
       win.postMessage(
         { type: "minisim-replay", data: payload, source: `Ran ${payload.name}` },
-        "*",
+        target === "null" ? "*" : target,
       );
     } catch {
       // iframe not ready — onLoad retries.

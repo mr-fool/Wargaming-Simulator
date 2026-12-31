@@ -19,6 +19,7 @@ import {
   defaultPassTime,
 } from "@/lib/scenarioBuilder";
 import type { Preset } from "@/lib/types";
+import { validateRunRequest } from "../../mini-services/minisim-api/schema.js";
 
 const presets: Record<string, Preset> = {
   "mig-29": {
@@ -471,4 +472,58 @@ test("the store state is not mutated by building a scenario", () => {
   const before = JSON.stringify(useStore.getState());
   buildCurrentScenario();
   assert.equal(JSON.stringify(useStore.getState()), before);
+});
+
+// ---- the built scenario must pass the API schema ----------------------------
+//
+// The builder is the only thing the UI sends, so if it produced something the
+// backend rejects the app would break at Run time. These cases cover the two
+// domains with units, satellites and stations in play.
+
+test("the built air-ground scenario passes the API schema", () => {
+  resetStore({
+    domain: "air-ground",
+    dt: 2,
+    end_time: 600,
+    airUnits: [
+      airUnit(),
+      airUnit({ id: "u2", name: "Falcon-2", side: "red", pos: [260, 140] }),
+      airUnit({ id: "u3", presetKey: "radar", name: "Watch", pos: [150, 30] }),
+    ],
+    spaceObjects: [spaceObject({ id: "s1", name: "Argus" })],
+    spaceStations: [station()],
+  });
+  const result = validateRunRequest({ scenario: buildCurrentScenario(), seed: 7 });
+  assert.equal(result.ok, true, JSON.stringify((result as any).issues));
+});
+
+test("the built space scenario passes the API schema", () => {
+  resetStore({
+    domain: "space",
+    dt: 10,
+    end_time: 3600,
+    spaceObjects: [
+      spaceObject(),
+      spaceObject({
+        id: "obj2",
+        name: "Courier",
+        orbit: { a_km: 7000, e: 0.01, inc_deg: 55, raan_deg: 30, argp_deg: 10, m_deg: 20 },
+        sequence: [{ at: 100, do: "hohmann", alt_km: 900 }],
+      }),
+    ],
+    spaceStations: [station()],
+  });
+  const result = validateRunRequest({ scenario: buildCurrentScenario(), seed: 7 });
+  assert.equal(result.ok, true, JSON.stringify((result as any).issues));
+});
+
+test("the schema rejects an editor scenario with an unknown behavior", () => {
+  resetStore({ domain: "air-ground", airUnits: [airUnit()] });
+  const scenario = buildCurrentScenario() as Record<string, any>;
+  scenario.platforms[0].behaviors = ["teleport"];
+  const result = validateRunRequest({ scenario, seed: 7 });
+  assert.equal(result.ok, false);
+  if (!result.ok) {
+    assert.ok(result.issues.some((issue) => issue.path === "scenario.platforms[0].behaviors[0]"));
+  }
 });

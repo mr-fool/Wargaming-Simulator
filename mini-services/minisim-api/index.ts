@@ -24,9 +24,11 @@ import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:http";
 import { llamaUp, chat, chatRaw } from "./ai.js";
+import { HttpError, enforceRequestGuards, loopbackHosts } from "./guard.js";
+import { SCENARIO_SCHEMA_VERSION, validateRunRequest, validateVerifyRequest } from "./schema.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const PORT = 3031;
+const PORT = Number(process.env.PORT) || 3031;
 const HOST = "127.0.0.1";
 const MAX_BODY_BYTES = 5 * 1024 * 1024; // 5 MiB
 const ALLOWED_ORIGINS = (
@@ -35,6 +37,20 @@ const ALLOWED_ORIGINS = (
   .split(",")
   .map((s) => s.trim())
   .filter(Boolean);
+const ALLOWED_HOSTS = (process.env.ALLOWED_HOSTS || "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+// ---- engine limits ------------------------------------------------------------
+// A request may not ask for unbounded work: at most MAX_CONCURRENT_RUNS Python
+// processes at a time (429 beyond that), RUN_TIMEOUT_MS of wall clock, and a
+// bounded amount of captured output.
+const MAX_CONCURRENT_RUNS = Number(process.env.MAX_CONCURRENT_RUNS) || 2;
+const RUN_TIMEOUT_MS = Number(process.env.RUN_TIMEOUT_MS) || 60_000;
+const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
+const MAX_STDERR_BYTES = 64 * 1024;
+const KILL_GRACE_MS = 2_000;
 
 // ---- paths --------------------------------------------------------------------
 const SCENARIO_DIR = join(__dirname, "minisim_pkg", "scenarios");
@@ -238,14 +254,6 @@ function send(res, status, body, headers = {}) {
   res.end(json);
 }
 
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
-
 function readBody(req): Promise<any> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -294,68 +302,251 @@ function readBody(req): Promise<any> {
 // PYTHON_BIN if your setup differs.
 const PYTHON_BIN = process.env.PYTHON_BIN || (process.platform === "win32" ? "python" : "python3");
 
-type RunResult = { ok: boolean; stdout: string; stderr: string };
+type RunFailure =
+  | { kind: "spawn"; message: string }
+  | { kind: "exit"; code: number | null; message: string | null }
+  | { kind: "timeout" }
+  | { kind: "output_limit" }
+  | { kind: "aborted" };
 
-async function runPython(scriptPath: string, payload: any): Promise<RunResult> {
+type RunResult = { ok: true; stdout: string } | { ok: false; failure: RunFailure };
+
+/** How many Python processes are running right now (bounded by MAX_CONCURRENT_RUNS). */
+let activeRuns = 0;
+
+/**
+ * Reduce Python's stderr to one useful line.
+ *
+ * Tracebacks are never forwarded: they carry absolute paths, source excerpts
+ * and the shape of the engine's internals. A bare `SomeError: message` line is
+ * safe and is what the UI needs to explain a rejected scenario.
+ */
+function sanitizeEngineError(stderr: string): string | null {
+  const lines = stderr
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  for (let i = lines.length - 1; i >= 0; i -= 1) {
+    const line = lines[i];
+    if (line.length > 300) continue;
+    if (line.startsWith("File ") || line.startsWith("Traceback")) continue;
+    const match = line.match(/^([A-Za-z_][\w.]*(?:Error|Exception|Warning)?): (.+)$/);
+    if (match && /Error|Exception/.test(match[1])) return `${match[1]}: ${match[2]}`;
+  }
+  return null;
+}
+
+function killChild(child: import("node:child_process").ChildProcess): void {
+  try {
+    child.kill("SIGTERM");
+  } catch {
+    /* already gone */
+  }
+  const escalate = setTimeout(() => {
+    if (child.exitCode === null && child.signalCode === null) {
+      try {
+        child.kill("SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
+  }, KILL_GRACE_MS);
+  escalate.unref?.();
+}
+
+async function runPython(
+  scriptPath: string,
+  payload: unknown,
+  signal?: AbortSignal,
+): Promise<RunResult> {
+  if (activeRuns >= MAX_CONCURRENT_RUNS) {
+    throw new HttpError(
+      429,
+      `too many simulations in flight (limit ${MAX_CONCURRENT_RUNS}); retry shortly`,
+      { code: "run_busy", headers: { "Retry-After": "1" } },
+    );
+  }
+  if (signal?.aborted) return { ok: false, failure: { kind: "aborted" } };
+
+  activeRuns += 1;
   const tmp = join(RUN_DIR, `payload_${Date.now()}_${Math.random().toString(36).slice(2)}.json`);
-  writeFileSync(tmp, JSON.stringify(payload));
+  try {
+    writeFileSync(tmp, JSON.stringify(payload));
+  } catch (e: any) {
+    activeRuns -= 1;
+    throw new HttpError(500, `could not stage the request: ${e?.message ?? e}`, {
+      code: "run_staging_failed",
+    });
+  }
 
   return await new Promise<RunResult>((resolve) => {
     let stdout = "";
     let stderr = "";
+    let stdoutBytes = 0;
     let settled = false;
     let timer: NodeJS.Timeout;
+    let child!: import("node:child_process").ChildProcess;
 
-    const finish = (result: RunResult) => {
+    function cleanup() {
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", onAbort);
+      try {
+        unlinkSync(tmp);
+      } catch {
+        /* already gone */
+      }
+      activeRuns -= 1;
+    }
+
+    function finish(result: RunResult) {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      try { unlinkSync(tmp); } catch { /* already gone */ }
+      cleanup();
       resolve(result);
-    };
+    }
 
-    const child = spawn(PYTHON_BIN, [scriptPath, tmp], {
-      stdio: ["ignore", "pipe", "pipe"],
-      windowsHide: true,
+    function failAndKill(failure: RunFailure) {
+      if (settled) return;
+      if (child) killChild(child);
+      finish({ ok: false, failure });
+    }
+
+    function onAbort() {
+      failAndKill({ kind: "aborted" });
+    }
+
+    signal?.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      child = spawn(PYTHON_BIN, [scriptPath, tmp], {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+      });
+    } catch (e: any) {
+      // spawn() throws synchronously for an unusable command (e.g. PYTHON_BIN="").
+      finish({
+        ok: false,
+        failure: { kind: "spawn", message: `${e?.name ?? "Error"}: ${e?.message ?? e}` },
+      });
+      return;
+    }
+
+    timer = setTimeout(() => failAndKill({ kind: "timeout" }), RUN_TIMEOUT_MS);
+    timer.unref?.();
+
+    child.stdout?.on("data", (d: Buffer) => {
+      stdoutBytes += d.length;
+      if (stdoutBytes > MAX_STDOUT_BYTES) {
+        failAndKill({ kind: "output_limit" });
+        return;
+      }
+      stdout += d.toString("utf8");
+    });
+    child.stderr?.on("data", (d: Buffer) => {
+      // Keep a bounded tail: the last lines are the ones worth logging.
+      if (stderr.length < MAX_STDERR_BYTES) stderr += d.toString("utf8");
     });
 
-    timer = setTimeout(() => {
-      try { child.kill(); } catch { /* already dead */ }
-      finish({ ok: false, stdout, stderr: stderr || "python timed out after 60000ms" });
-    }, 60000);
-
-    child.stdout?.on("data", (d: Buffer) => { stdout += d.toString("utf8"); });
-    child.stderr?.on("data", (d: Buffer) => { stderr += d.toString("utf8"); });
-
-    child.on("error", (err) => {
-      finish({ ok: false, stdout, stderr: stderr || `${err.name}: ${err.message}` });
+    child.on("error", (err: Error) => {
+      finish({ ok: false, failure: { kind: "spawn", message: `${err.name}: ${err.message}` } });
     });
 
     child.on("close", (code) => {
-      finish({ ok: code === 0, stdout, stderr });
+      if (settled) return;
+      if (code !== 0) {
+        console.error(
+          `[minisim-api] ${scriptPath} exited with ${code}\n${stderr.slice(-4000)}`,
+        );
+      }
+      finish(
+        code === 0
+          ? { ok: true, stdout }
+          : { ok: false, failure: { kind: "exit", code, message: sanitizeEngineError(stderr) } },
+      );
     });
   });
 }
 
+/** Map a runner failure onto a client-safe HTTP error. */
+function engineFailure(path: string, failure: RunFailure): HttpError {
+  switch (failure.kind) {
+    case "spawn":
+      return new HttpError(500, `cannot start Python (${PYTHON_BIN}): ${failure.message}`, {
+        code: "python_unavailable",
+      });
+    case "timeout":
+      return new HttpError(504, `simulation timed out after ${RUN_TIMEOUT_MS} ms`, {
+        code: "run_timeout",
+      });
+    case "output_limit":
+      return new HttpError(502, "simulation produced too much output", {
+        code: "run_output_limit",
+      });
+    case "aborted":
+      return new HttpError(499, "client disconnected", { code: "client_closed_request" });
+    case "exit":
+      return new HttpError(500, failure.message ?? `${path} failed`, { code: "run_failed" });
+  }
+}
+
+/** Parse one JSON object out of the engine's stdout. */
+function parseEngineOutput(stdout: string, path: string): any {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    console.error(`[minisim-api] ${path} produced non-JSON stdout (${stdout.length} bytes)`);
+    throw new HttpError(500, "the engine returned malformed output", { code: "run_bad_output" });
+  }
+}
+
+/** Run an engine script and answer with its JSON, or a structured error. */
+async function runEngine(
+  res: import("node:http").ServerResponse,
+  scriptPath: string,
+  payload: unknown,
+): Promise<void> {
+  const controller = new AbortController();
+  const onClose = () => {
+    if (!res.writableEnded) controller.abort();
+  };
+  res.on("close", onClose);
+  try {
+    const result = await runPython(scriptPath, payload, controller.signal);
+    if (!result.ok) throw engineFailure(scriptPath, result.failure);
+    send(res, 200, parseEngineOutput(result.stdout, scriptPath));
+  } finally {
+    res.off("close", onClose);
+  }
+}
+
+
 // ---- routes ------------------------------------------------------------------
 const server = createServer(async (req, res) => {
   const origin = req.headers.origin;
-  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+  if (typeof origin === "string" && ALLOWED_ORIGINS.includes(origin)) {
     res.setHeader("Access-Control-Allow-Origin", origin);
     res.setHeader("Vary", "Origin");
   }
   res.setHeader("Access-Control-Allow-Methods", "GET,POST,OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  res.setHeader("X-Content-Type-Options", "nosniff");
 
   const url = new URL(req.url || "/", `http://${HOST}:${PORT}`);
   const path = url.pathname;
 
-  if (req.method === "OPTIONS") return send(res, 204, {});
-
   try {
+    // Host/Origin/content-type are checked before any route runs: CORS headers
+    // alone would still let the request execute.
+    enforceRequestGuards(req, {
+      allowedOrigins: ALLOWED_ORIGINS,
+      allowedHosts: ALLOWED_HOSTS.length > 0 ? ALLOWED_HOSTS : loopbackHosts(PORT),
+    });
+
+    if (req.method === "OPTIONS") return send(res, 204, {});
+
     // GET /health
     if (path === "/health" && req.method === "GET") {
-      return send(res, 200, { ok: true, port: PORT, ts: Date.now() });
+      return send(res, 200, { ok: true, port: PORT, ts: Date.now(), schema_version: SCENARIO_SCHEMA_VERSION });
     }
 
     // GET /presets
@@ -423,22 +614,30 @@ const server = createServer(async (req, res) => {
       });
     }
 
-    // POST /verify-mission  { orbit, sequence, dv_kms }
+    // POST /verify-mission  { orbit, sequence, dv_kms } or { scenario, object }
     if (path === "/verify-mission" && req.method === "POST") {
       const body = await readBody(req);
-      const r = await runPython(join(__dirname, "verify_mission.py"), body);
-      if (!r.ok) return send(res, 500, { error: r.stderr || "verify failed" });
-      try { return send(res, 200, JSON.parse(r.stdout)); }
-      catch { return send(res, 500, { error: "bad python output", stdout: r.stdout, stderr: r.stderr }); }
+      const parsed = validateVerifyRequest(body);
+      if (!parsed.ok) {
+        throw new HttpError(400, "scenario failed validation", {
+          code: "invalid_scenario",
+          issues: parsed.issues,
+        });
+      }
+      return await runEngine(res, join(__dirname, "verify_mission.py"), body);
     }
 
     // POST /run  { scenario, seed }
     if (path === "/run" && req.method === "POST") {
       const body = await readBody(req);
-      const r = await runPython(join(__dirname, "run_scenario.py"), body);
-      if (!r.ok) return send(res, 500, { error: r.stderr || "run failed" });
-      try { return send(res, 200, JSON.parse(r.stdout)); }
-      catch { return send(res, 500, { error: "bad python output", stdout: r.stdout.slice(0, 2000), stderr: r.stderr.slice(0, 2000) }); }
+      const parsed = validateRunRequest(body);
+      if (!parsed.ok) {
+        throw new HttpError(400, "scenario failed validation", {
+          code: "invalid_scenario",
+          issues: parsed.issues,
+        });
+      }
+      return await runEngine(res, join(__dirname, "run_scenario.py"), body);
     }
 
     // ---- AI routes ------------------------------------------------------------
@@ -500,10 +699,22 @@ const server = createServer(async (req, res) => {
       }
     }
 
-    return send(res, 404, { error: "not found", path });
+    return send(res, 404, { error: "not found", path, code: "not_found" });
   } catch (e: any) {
-    if (e instanceof HttpError) return send(res, e.status, { error: e.message });
-    return send(res, 500, { error: e?.message || String(e) });
+    if (e instanceof HttpError) {
+      // 499: the client is gone, so there is nobody to answer.
+      if (e.status === 499) {
+        res.destroy();
+        return;
+      }
+      const payload: Record<string, unknown> = { error: e.message, code: e.code };
+      if (e.issues) payload.issues = e.issues;
+      return send(res, e.status, payload, e.headers ?? {});
+    }
+    // Unexpected failures are logged, never echoed: the response must not
+    // carry stack traces or engine internals.
+    console.error("[minisim-api] unhandled error", e);
+    return send(res, 500, { error: "internal error", code: "internal_error" });
   }
 });
 

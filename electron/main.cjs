@@ -8,11 +8,18 @@ const { spawn, execSync } = require('node:child_process');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
+const {
+  validateModelPath,
+  isOurProcess,
+  isAllowedNavigationUrl,
+  isExternalLink,
+} = require('./validate.cjs');
 
 const ROOT = path.join(__dirname, '..');
 const BACKEND_DIR = path.join(ROOT, 'mini-services', 'minisim-api');
 const NEXT_URL = 'http://localhost:3000';
 const BACKEND_URL = 'http://localhost:3031/health';
+const ALLOWED_APP_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
 
 const LLAMA_PORT = 8080;
 const LLAMA_URL = `http://localhost:${LLAMA_PORT}`;
@@ -66,28 +73,86 @@ function getLlamaBinary() {
 }
 
 // ---------- Port cleanup ----------
+//
+// Never kill blindly: a port may be held by something the user cares about.
+// List the listeners, inspect each command line, and only terminate the ones
+// that belong to this checkout.
 
-function killPort(port) {
+function listListeners(port) {
+  const found = [];
   try {
     if (isWin) {
-      execSync(
-        `powershell -NoProfile -Command "Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }"`,
-        { stdio: 'ignore' }
-      );
+      const ps =
+        `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
+        'Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { ' +
+        `$p = Get-CimInstance Win32_Process -Filter "ProcessId=$_" -ErrorAction SilentlyContinue; ` +
+        'if ($p) { "$($p.ProcessId)`t$($p.CommandLine)" } }';
+      const out = execSync(`powershell -NoProfile -Command "${ps}"`, {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      for (const line of out.split(/\r?\n/)) {
+        const [pid, ...rest] = line.split('\t');
+        const n = Number(pid);
+        if (Number.isInteger(n) && n > 0) found.push({ pid: n, cmdline: rest.join('\t') });
+      }
     } else {
       const out = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`, {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
       }).trim();
-      if (out) {
-        for (const pid of out.split('\n')) {
-          try { process.kill(Number(pid), 'SIGKILL'); } catch {}
+      for (const pid of out.split('\n').filter(Boolean)) {
+        const n = Number(pid);
+        if (!Number.isInteger(n) || n <= 0) continue;
+        let cmdline = '';
+        try {
+          cmdline = fs.readFileSync(`/proc/${n}/cmdline`, 'utf8').split('\0').join(' ');
+        } catch {
+          try {
+            cmdline = execSync(`ps -o command= -p ${n}`, {
+              encoding: 'utf8',
+              stdio: ['ignore', 'pipe', 'ignore'],
+            }).trim();
+          } catch {
+            cmdline = '';
+          }
         }
+        found.push({ pid: n, cmdline });
       }
     }
   } catch {
-    // port was already free
+    // nothing listening
   }
+  return found;
+}
+
+function freePort(port) {
+  const listeners = listListeners(port);
+  if (listeners.length === 0) return { freed: [], skipped: [] };
+
+  const freed = [];
+  const skipped = [];
+  for (const listener of listeners) {
+    if (!isOurProcess(listener.cmdline, ROOT)) {
+      skipped.push(listener);
+      log(
+        `port ${port} is held by PID ${listener.pid}, which is not part of this app ` +
+          `(${listener.cmdline || 'command line unavailable'}) — leaving it alone`,
+      );
+      continue;
+    }
+    try {
+      if (isWin) {
+        execSync(`taskkill /PID ${listener.pid} /T /F`, { stdio: 'ignore' });
+      } else {
+        process.kill(listener.pid, 'SIGTERM');
+      }
+      freed.push(listener.pid);
+    } catch (e) {
+      log(`could not stop our stale process ${listener.pid} on port ${port}: ${e.message}`);
+    }
+  }
+  return { freed, skipped };
 }
 
 // ---------- Settings persistence ----------
@@ -157,8 +222,11 @@ async function startLlamaServer() {
   if (!modelPath) {
     return { ok: false, message: 'No GGUF model file selected' };
   }
-  if (!fs.existsSync(modelPath)) {
-    return { ok: false, message: `Model file not found: ${modelPath}` };
+  // Re-check on every start: the settings file can be edited by hand, and the
+  // file may have moved since it was chosen.
+  const validated = validateModelPath(modelPath);
+  if (!validated.ok) {
+    return { ok: false, message: `Model file rejected: ${validated.message}` };
   }
 
   llamaStarting = true;
@@ -321,12 +389,23 @@ async function createWindow() {
     },
   });
 
-  mainWindow.webContents.setWindowOpenHandler(({ url: u }) => {
-    if (u.startsWith('http://') || u.startsWith('https://')) {
-      shell.openExternal(u);
-      return { action: 'deny' };
-    }
-    return { action: 'allow' };
+  // The window is a local app shell: it may only ever show our own UI. Links
+  // to the outside world go to the user's browser, never into this window.
+  mainWindow.webContents.on('will-navigate', (event, targetUrl) => {
+    if (isAllowedNavigationUrl(targetUrl, ALLOWED_APP_ORIGINS)) return;
+    event.preventDefault();
+    log(`blocked navigation to ${targetUrl}`);
+    if (isExternalLink(targetUrl)) shell.openExternal(targetUrl);
+  });
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isExternalLink(url)) shell.openExternal(url);
+    return { action: 'deny' };
+  });
+
+  mainWindow.webContents.on('will-attach-webview', (event) => {
+    event.preventDefault();
+    log('blocked a webview attachment');
   });
 
   await mainWindow.loadURL(NEXT_URL);
@@ -373,11 +452,16 @@ function registerIpcHandlers() {
     if (result.canceled || result.filePaths.length === 0) return null;
 
     const selected = result.filePaths[0];
+    const validated = validateModelPath(selected);
+    if (!validated.ok) {
+      log(`model file rejected: ${validated.message}`);
+      return null;
+    }
     const settings = readSettings();
-    settings.llamaModelPath = selected;
+    settings.llamaModelPath = validated.path;
     writeSettings(settings);
-    log(`model file selected: ${selected}`);
-    return selected;
+    log(`model file selected: ${validated.path}`);
+    return validated.path;
   });
 
   ipcMain.handle('get-model-path', () => {
@@ -385,8 +469,13 @@ function registerIpcHandlers() {
   });
 
   ipcMain.handle('set-model-path', (_event, modelPath) => {
+    const validated = validateModelPath(modelPath);
+    if (!validated.ok) {
+      log(`set-model-path rejected: ${validated.message}`);
+      throw new Error(validated.message);
+    }
     const settings = readSettings();
-    settings.llamaModelPath = modelPath;
+    settings.llamaModelPath = validated.path;
     writeSettings(settings);
     return true;
   });
@@ -411,11 +500,13 @@ function registerIpcHandlers() {
 app.whenReady().then(async () => {
   registerIpcHandlers();
 
-  // Free stale ports from previous runs before spawning new servers
-  log('clearing ports 3000, 3031, 8080 ...');
-  killPort(3000);
-  killPort(3031);
-  killPort(8080);
+  // Free stale ports from previous runs before spawning new servers. Only
+  // processes that belong to this checkout are stopped; anything else is
+  // reported and left running, and the wait below then fails with a clear log.
+  log('checking ports 3000, 3031, 8080 ...');
+  freePort(3000);
+  freePort(3031);
+  freePort(8080);
 
   // Give Windows a moment to release sockets after taskkill
   await new Promise((r) => setTimeout(r, 400));

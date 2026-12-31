@@ -943,24 +943,41 @@ if (window.parent !== window) {
 
 // Listen for replay data posted from the parent React app (the Wargaming Simulator UI).
 // Message shape: { type: "minisim-replay", data: <replay-json>, source: "..." }
+// Only the embedding parent may drive the viewer, and only from our own origin:
+// any other window (an ad frame, a popup) can otherwise push data in.
+const PARENT_ORIGIN = window.location.origin;
+function trustedParent(ev) {
+  if (ev.source !== window.parent) return false;
+  if (!PARENT_ORIGIN || PARENT_ORIGIN === "null") return true;   // opaque origin (file://)
+  return ev.origin === PARENT_ORIGIN;
+}
+function replyTo(ev, message) {
+  if (!ev.source) return;
+  ev.source.postMessage(message, ev.origin === "null" ? "*" : ev.origin);
+}
+
 window.addEventListener("message", (ev) => {
   const msg = ev.data;
   if (!msg || typeof msg !== "object") return;
   if (msg.type === "minisim-replay" && msg.data) {
+    if (!trustedParent(ev)) return;
     try {
       load(msg.data, msg.source || "Loaded from Wargaming Simulator");
       setPlaying(true);
       // Acknowledge so the parent knows the viewer is ready and received the data.
-      ev.source.postMessage({ type: "minisim-replay-ack", ok: true }, ev.origin);
+      replyTo(ev, { type: "minisim-replay-ack", ok: true });
     } catch (err) {
-      ev.source.postMessage({ type: "minisim-replay-ack", ok: false, error: err.message }, ev.origin);
+      replyTo(ev, { type: "minisim-replay-ack", ok: false, error: err.message });
       note("Could not load replay: " + err.message, true);
     }
   }
 });
 
 // Signal to the parent that the viewer is loaded and ready to receive replay data.
-window.parent.postMessage({ type: "minisim-viewer-ready" }, "*");
+window.parent.postMessage(
+  { type: "minisim-viewer-ready" },
+  PARENT_ORIGIN && PARENT_ORIGIN !== "null" ? PARENT_ORIGIN : "*",
+);
 
 try { load(SAMPLE, "Showing a recorded sample run. Open a replay file to view your own."); }
 catch (err) { note("The sample replay could not be loaded: " + err.message, true); }

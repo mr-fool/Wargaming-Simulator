@@ -11,6 +11,7 @@ import json
 import sys
 import os
 import math
+import signal
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -21,6 +22,45 @@ from mission_ext import normalize_scenario, orbit_dict, SpaceSim
 from minisim import scenario as scenario_mod
 from minisim import adaptors
 from minisim.space import load_space, report as space_report
+
+
+# Scenario payloads are staged inside the scenarios directory so relative
+# "plugins" and "catalogue" paths resolve. The backend kills this process when a
+# run times out or the client disconnects, so the staged file has to be removed
+# from a signal handler too, not only from the normal `finally` path.
+_STAGED = set()
+
+
+def _unlink_staged(path):
+    _STAGED.discard(path)
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+
+
+def _install_cleanup_handlers():
+    def _handler(signum, _frame):
+        for path in list(_STAGED):
+            _unlink_staged(path)
+        raise SystemExit(128 + signum)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            signal.signal(sig, _handler)
+        except (ValueError, OSError):
+            pass
+
+
+def _stage(scn):
+    """Write the scenario next to the bundled ones and return its path."""
+    scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
+    # ".tmp" (not ".json") so a run in progress never shows up in /scenarios.
+    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
+        json.dump(scn, f)
+        path = f.name
+    _STAGED.add(path)
+    return path
 
 
 def fit_overhead_orbits(scn: dict) -> dict:
@@ -69,10 +109,7 @@ def run_airground(scn: dict, seed):
     """Write scenario to a temp file, load it with the real minisim loader,
     attach a Replay observer, run, return the replay data."""
     # Write next to the bundled scenarios so relative "plugins" paths resolve.
-    scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
-    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
-        json.dump(scn, f)
-        path = f.name
+    path = _stage(scn)
     try:
         sim = scenario_mod.load(path, seed=seed, outputs=False)
         # minisim's loader has no "heading" key; apply the editor's value
@@ -96,18 +133,14 @@ def run_airground(scn: dict, seed):
                       f"events: {len(sim.events)}",
         }
     finally:
-        os.unlink(path)
+        _unlink_staged(path)
 
 
 def run_space(scn: dict, seed):
     """Run a space scenario and return everything the viewer needs, including
     each object's orbit after every burn so manoeuvres replay correctly."""
     scn = normalize_scenario(scn)
-    scn_dir = os.path.join(HERE, "minisim_pkg", "scenarios")
-    # ".tmp" (not ".json") so a run in progress never shows up in /scenarios.
-    with tempfile.NamedTemporaryFile("w", suffix=".tmp", dir=scn_dir, delete=False) as f:
-        json.dump(scn, f)
-        path = f.name
+    path = _stage(scn)
     try:
         sim = load_space(path, seed=seed)
         # Record every orbit change (mission burns, collision-avoidance burns)
@@ -174,10 +207,11 @@ def run_space(scn: dict, seed):
             "report": space_report(sim),
         }
     finally:
-        os.unlink(path)
+        _unlink_staged(path)
 
 
 def main():
+    _install_cleanup_handlers()
     with open(sys.argv[1]) as f:
         payload = json.load(f)
     scn = payload["scenario"]
