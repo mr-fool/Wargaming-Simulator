@@ -75,7 +75,15 @@ is injected into the Next.js child process automatically.
 | --- | --- | --- |
 | `PYTHON_BIN` | `python` (Windows) / `python3` (Unix) | Python interpreter used by the simulation backend |
 | `NEXT_PUBLIC_API_BASE` | `http://localhost:3031` | Backend base URL injected into the frontend |
+| `PORT` | `3031` | Backend port (the Host allow-list follows it) |
+| `ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | UI origins allowed to call the backend |
+| `ALLOWED_HOSTS` | loopback names for `PORT` | Override the accepted `Host` values |
+| `MAX_CONCURRENT_RUNS` | `2` | Simulations allowed to run at once; the next request gets `429` |
+| `RUN_TIMEOUT_MS` | `60000` | Wall clock before a run is killed |
 | `LLAMA_PORT` *(in code)* | `8080` | Port `llama-server` listens on — edit `electron/main.cjs` if you need to change it |
+
+See [ARCHITECTURE.md](ARCHITECTURE.md#5-trust-boundary-and-request-validation)
+for what these guards protect against.
 
 ## Local AI integration
 

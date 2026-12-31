@@ -58,11 +58,11 @@ If the backend port changes, update all three locations above, the README, and t
 
 ### Backend endpoints
 
-All responses are JSON. Errors are returned as `{"error": "<message>"}`.
+All responses are JSON. Errors are returned as `{"error": "<message>", "code": "<machine_code>"}`, plus an `issues` array of `{path, code, message}` for validation failures. No response ever carries a Python traceback.
 
 | Method | Path | Purpose | Calls Python? |
 |---|---|---|---|
-| GET | `/health` | Liveness check; returns `{"ok": true, "port": 3031, "ts": <time>}` | No |
+| GET | `/health` | Liveness check; returns `{"ok": true, "port": 3031, "ts": <time>, "schema_version": 1}` | No |
 | GET | `/presets` | Unit and satellite templates offered by the editor | No |
 | GET | `/scenarios` | List of bundled scenario files (excluding `catalogue.json`) | No |
 | GET | `/scenarios/<name>` | One scenario file; `<name>` may contain letters, digits, `_` and `-` | No |
@@ -77,12 +77,21 @@ Defined in `mini-services/minisim-api/index.ts` (the `createServer` route handle
 
 The backend writes the request body to a temporary JSON file, runs `<PYTHON_BIN> <script> <file>`, and deletes the file afterwards (`runPython()` in `index.ts`). The script prints one JSON object to standard output.
 
+Requests are validated against the versioned scenario schema before Python is
+started (`schema.ts`), and `scenario.plugins` is restricted to bundled plug-ins.
+See [ARCHITECTURE.md](ARCHITECTURE.md#5-trust-boundary-and-request-validation).
+
 | Outcome | Backend response |
 |---|---|
+| Request fails a guard (Host, Origin, content type) | `403`/`415` with `code` |
+| Request fails schema validation | `400` `invalid_scenario` with `issues[]` carrying field paths |
 | Exit code 0 and valid JSON output | `200` with the script's JSON |
-| Non-zero exit code | `500` with `error` set to the script's standard-error output |
-| Exit code 0 but output is not JSON | `500` with `error: "bad python output"` |
-| Process takes longer than 60 seconds | Process is stopped; treated as a failure (`500`) |
+| Non-zero exit code | `500` `run_failed`; `error` is at most the engine's last `SomeError: message` line, never a traceback |
+| Exit code 0 but output is not JSON | `500` `run_bad_output` |
+| Process exceeds `RUN_TIMEOUT_MS` | Process is killed; `504` `run_timeout` |
+| Client disconnects mid-run | Process is killed; nothing is written back |
+| More than `MAX_CONCURRENT_RUNS` in flight | `429` `run_busy` with `Retry-After` |
+| Captured output exceeds the cap | Process is killed; `502` `run_output_limit` |
 
 The process runs synchronously, so the backend handles one request at a time while Python is running.
 

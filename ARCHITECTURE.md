@@ -88,3 +88,56 @@ Backend response
   |
   v
 Frontend presentation
+```
+
+## 5. Trust boundary and request validation
+
+The backend listens on `127.0.0.1:3031` only and has no authentication. Its
+threat model is therefore "another page in the user's browser, or another local
+process, is talking to it" — not a remote attacker.
+
+Request guards (`mini-services/minisim-api/guard.ts`) run before any route:
+
+| Guard | Rejects | Why |
+| --- | --- | --- |
+| `Host` must be a loopback name for the configured port | 403 `bad_host` | Blocks DNS rebinding: a hostile page resolving its own domain to `127.0.0.1` still sends its own name in `Host`. |
+| `Origin`, when present, must be an allowed UI origin | 403 `bad_origin` | CORS headers only hide the *response*; the request would still spawn Python. |
+| `POST`/`PUT`/`PATCH` require `Content-Type: application/json` | 415 `unsupported_media_type` | A cross-site form or `text/plain` fetch cannot reach the JSON routes. |
+
+Requests without an `Origin` (curl, Node, the Electron main process) are
+accepted: they are not browser-driven and cannot be triggered by a web page.
+
+The scenario schema (`mini-services/minisim-api/schema.ts`, version `1`,
+reported by `/health`) is the single definition of what `/run` and
+`/verify-mission` accept. It checks types, finite numbers, ranges, unit counts,
+duplicate names, known behaviors, template references, mission steps and the
+`end_time / dt` budget. Rejections are structured:
+
+```json
+{ "error": "scenario failed validation", "code": "invalid_scenario",
+  "issues": [{ "path": "scenario.platforms[1].pos[0]", "code": "type",
+               "message": "must be a finite number" }] }
+```
+
+`scenario.plugins` is an allow-list. A scenario may name a bundled plug-in by ID
+(`"escort_mission"`) or by its bundled path (`"../plugins/escort.py"`); the ID is
+rewritten to the canonical path before Python sees it, and every other value —
+absolute paths, traversal, module names — is refused. Behaviors and output types
+introduced by a plug-in are only accepted when that plug-in is listed. Without
+this, `/run` would execute any Python file the client named.
+
+Process limits keep one request from pinning the machine: at most
+`MAX_CONCURRENT_RUNS` Python processes (the next request gets a 429), a
+`RUN_TIMEOUT_MS` wall clock, and caps on captured stdout/stderr. A run is killed
+when it times out or when the client disconnects; the engine's staged payload is
+removed on `SIGTERM` (`run_scenario.py`).
+
+Python tracebacks are never returned to a client. Failures are logged server
+side; the response carries at most a one-line `SomeError: message`.
+
+On the desktop side (`electron/validate.cjs`): the model path must be an
+absolute, existing `.gguf` file, the window may only navigate to the app origin,
+new windows are denied (external links go to the browser), and startup port
+cleanup only terminates processes whose command line belongs to this checkout.
+The embedded viewer (`public/viewer.html`) only accepts replay messages from its
+parent window at the same origin, and replies to that origin rather than `"*"`.
