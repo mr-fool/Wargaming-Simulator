@@ -36,6 +36,25 @@ npm run dev
 
 If the variable is not set, the backend uses `python` on Windows and `python3` on other platforms. The value is not validated; if it cannot be started, the run request fails and the error is returned to the frontend.
 
+### Backend guards and limits
+
+The backend reads these at startup. They are the knobs behind the behaviour in
+§3; the constants that are not environment-tunable are marked "constant".
+
+| Name | Default | Purpose |
+|---|---|---|
+| `PORT` | `3031` | Backend port. The `Host` allow-list follows it unless `ALLOWED_HOSTS` is set. |
+| `ALLOWED_ORIGINS` | `http://localhost:3000,http://127.0.0.1:3000` | Comma-separated list of UI origins allowed to call the API. A request with any other `Origin` is rejected with `403 bad_origin` before the route runs. An empty value falls back to the default rather than allowing none. |
+| `ALLOWED_HOSTS` | loopback names for `PORT` | Comma-separated `Host` allow-list. Any other `Host` is rejected with `403 bad_host`. Empty means "accept `localhost`, `127.0.0.1` and `[::1]` on `PORT`". |
+| `MAX_CONCURRENT_RUNS` | `2` | Simulations allowed in flight at once; the next request gets `429 run_busy`. |
+| `RUN_TIMEOUT_MS` | `60000` | Wall clock before the child process is killed. |
+| `LLAMA_URL` | `http://localhost:8080` | Base URL of the local `llama-server` used by `/ai/*`. |
+| `MAX_BODY_BYTES` | 5 MiB (constant) | Largest accepted request body. |
+| `MAX_STDOUT_BYTES` / `MAX_STDERR_BYTES` | 8 MiB / 64 KiB (constant) | Caps on captured child output. |
+| `KILL_GRACE_MS` | 2000 (constant) | Grace between `SIGTERM` and `SIGKILL`. |
+
+Defined in `mini-services/minisim-api/config.ts` (`LLAMA_URL` in `ai.ts`).
+
 ### `NEXT_PUBLIC_API_BASE`
 
 | Attribute | Value |
@@ -72,7 +91,10 @@ All responses are JSON. Errors are returned as `{"error": "<message>", "code": "
 | POST | `/verify-mission` | Checks one object's mission steps; body `{"scenario": {...}, "object": "<name>"}` | `verify_mission.py` |
 
 Defined in `mini-services/minisim-api/routes/` (one module per endpoint group, dispatched by
-`index.ts`).
+`index.ts`). What each guard rejects, and why, is in
+[ARCHITECTURE.md §6](ARCHITECTURE.md#6-trust-boundary-and-request-validation);
+the behaviour the engine does not model correctly yet is in
+[§7](ARCHITECTURE.md#7-known-open-issues).
 
 ### Python process contract
 
@@ -80,7 +102,7 @@ The backend writes the request body to a temporary JSON file, runs `<PYTHON_BIN>
 
 Requests are validated against the versioned scenario schema before Python is
 started (`schema.ts`), and `scenario.plugins` is restricted to bundled plug-ins.
-See [ARCHITECTURE.md](ARCHITECTURE.md#5-trust-boundary-and-request-validation).
+See [ARCHITECTURE.md §6](ARCHITECTURE.md#6-trust-boundary-and-request-validation).
 
 | Outcome | Backend response |
 |---|---|
@@ -90,11 +112,30 @@ See [ARCHITECTURE.md](ARCHITECTURE.md#5-trust-boundary-and-request-validation).
 | Non-zero exit code | `500` `run_failed`; `error` is at most the engine's last `SomeError: message` line, never a traceback |
 | Exit code 0 but output is not JSON | `500` `run_bad_output` |
 | Process exceeds `RUN_TIMEOUT_MS` | Process is killed; `504` `run_timeout` |
-| Client disconnects mid-run | Process is killed; nothing is written back |
+| Client disconnects mid-run | Process is killed; nothing is written back (`499 client_closed_request` if a status can still be sent) |
+| `PYTHON_BIN` cannot be started | `500 python_unavailable` with the spawn message, no traceback |
 | More than `MAX_CONCURRENT_RUNS` in flight | `429` `run_busy` with `Retry-After` |
 | Captured output exceeds the cap | Process is killed; `502` `run_output_limit` |
 
-The process runs synchronously, so the backend handles one request at a time while Python is running.
+### Concurrency, limits and cleanup
+
+| Limit | Value | Defined in | Behaviour when hit |
+|---|---|---|---|
+| `MAX_CONCURRENT_RUNS` | `2` (env) | `config.ts` | Further requests are refused at once with `429 run_busy` and `Retry-After: 1`. Nothing is queued, so the client decides when to retry. |
+| `RUN_TIMEOUT_MS` | `60000` (env) | `config.ts` | The child is killed (`SIGTERM`, then `SIGKILL` after `KILL_GRACE_MS` = 2000 ms); the client gets `504 run_timeout`. |
+| `MAX_STDOUT_BYTES` | 8 MiB (constant) | `config.ts` | Captured output stops being buffered; the child is killed and the client gets `502 run_output_limit`. |
+| `MAX_STDERR_BYTES` | 64 KiB (constant) | `config.ts` | Stderr is truncated. Only the last `SomeError: message` line is ever surfaced, so a long stderr cannot become the response. |
+| `MAX_BODY_BYTES` | 5 MiB (constant) | `config.ts` | `413 payload_too_large` before the body is parsed. |
+
+Each request owns its own child process, so up to `MAX_CONCURRENT_RUNS` Python
+processes can run at once. A request that disconnects while its child is running
+kills that child and writes nothing back.
+
+On startup the backend sweeps artifacts left behind by a hard kill: files
+matching `tmp*.tmp` in `minisim_pkg/scenarios/` and `payload_*.json` in `runs/`
+that are older than one hour (`sweepOrphanedArtifacts()` in `runner.ts`). The age
+check is what keeps it from deleting a file another instance is using right now.
+The sweep runs once, at boot; it does not touch scenario files or golden data.
 
 ## 4. Scenario parameters (editor fields)
 
@@ -105,15 +146,15 @@ This section explains every field in the editor: what it does, its key and unit 
 - **Key** is the name in the scenario JSON. **Unit** comes from the engine's field names and code comments (`_km`, `_s`, `_deg`, "km/s").
 - **Engine default** is what the engine uses when the key is missing (source given for each table). Units added from *Add Asset* do not use these defaults: they start with the preset's values.
 - **Starting values** are the values in the bundled presets (`PRESETS` in `mini-services/minisim-api/presets.ts`) and example scenarios. They are illustrative gameplay values, not real-world specifications. Begin with them and change one value at a time.
-- **Validation:** neither the frontend nor the backend checks these values. The engine accepts any number; where it clamps or rejects a value, the table says so. Probabilities above 1 behave like 1, and below 0 like 0 (they are compared with a random number between 0 and 1).
+- **Validation:** the backend checks every scenario at the API boundary before Python starts: types, finite numbers, ranges, list lengths, unique names, known behaviour names, and an `end_time / dt` budget. A request that fails gets `400 invalid_scenario` with one `{path, code, message}` entry per problem, and no run happens. The bounds live in `mini-services/minisim-api/schema/limits.ts` (`LIMITS`), which is the source of truth; the tables below give the ones that matter in the editor. Beyond those bounds the engine accepts any number: where it clamps or rejects a value, the table says so. Probabilities above 1 behave like 1, and below 0 like 0 (they are compared with a random number between 0 and 1).
 
 ### 4.1 Scenario settings
 
 | Setting | Key | Unit | Default | Starting values | What it does |
 |---|---|---|---|---|---|
 | Map size | `world.width`, `world.height` | km | 300 × 200 | 300 × 200 | Size of the map. Units cannot move outside it. |
-| Time step | `dt` | s | 2 (air/ground), 10 (space) | same | How often the simulation updates. Smaller is slower to run. |
-| Duration | `end_time` | s | 3600 (air/ground), 7200 (space) | same | When the run stops if no side has won. |
+| Time step | `dt` | s | 2 (air/ground), 10 (space) | same | How often the simulation updates. Smaller is slower to run. Accepted range: 0.1 to 3600. |
+| Duration | `end_time` | s | 3600 (air/ground), 7200 (space) | same | When the run stops if no side has won. Maximum 30 days, and `end_time / dt` may not exceed 200,000 steps. |
 
 Defaults: `Simulation.__init__` in `sim.py`; blank-scenario values in `src/app/page.tsx` (`newScenario`). These settings are taken from the loaded scenario and are not shown in the editor.
 
@@ -199,6 +240,15 @@ Source: `Orbit.from_spec()` and `_object()` in `mini-services/minisim-api/minisi
 While the satellite is at least the payload's minimum elevation above an enemy **ground** unit (default 30° without a payload), it can detect it each 10-second scan with the sensor's detection probability (default 0.8). Each detection is passed to every friendly unit that has comms. Satellites do not detect aircraft, and mission steps are not used in a battle. A satellite whose inclination is lower than the map's latitude (35° by default) cannot pass directly overhead; it is placed at the furthest point north (or south) its orbit reaches, at the map's longitude, at the pass time (`fit_overhead_orbits()` in `run_scenario.py`). A geostationary satellite (altitude 35786 km, inclination 0) then stays in view the whole time, about 49° above the horizon; a low-orbit satellite with a small inclination may only just come into view, or not at all. The map centre is placed at latitude 35, longitude 45 unless the scenario file sets `space.origin`.
 
 Time for one orbit: 400 km ≈ 93 min, 800 km ≈ 101 min, 1200 km ≈ 109 min, 35786 km ≈ 24 h.
+
+> **Known issue (S1).** The editor writes satellites to the top level of an
+> air-ground scenario (`satellites`), while the engine reads them from
+> `space.satellites` (`scenario.py` -> `overhead.py`). A satellite added in the
+> editor therefore does not fly over, scan, or report. A scenario file that
+> already contains a `space` block works, because the block is preserved and
+> `space.origin` is what places the map on the Earth. Do not "fix" this by
+> editing the engine: it changes run output. See
+> [ARCHITECTURE.md §7](ARCHITECTURE.md#7-known-open-issues).
 
 ### 4.4 Satellite mission steps
 
@@ -294,16 +344,29 @@ Document the expected shape, whether an empty collection is accepted, and whethe
 
 ## 7. Validation and error handling
 
-**Current state:** the backend does not validate request bodies. It passes them unchanged to Python, and validation happens only where the Python engine rejects bad input (reported as a `500` with Python's error text). The frontend shows the last part of that message. There are no automated tests in the repository yet.
+Validation happens in three places, and only the second one is a boundary:
 
-Document validation at the layer where it occurs:
+| Layer | What it checks | Source | Test |
+|---|---|---|---|
+| Editor (frontend) | Input widgets keep a value in a sane range. Convenience only, not a boundary: the API is reachable directly. | `src/components/editor/` | `tests/js/scenarioBuilder.test.ts` |
+| Backend boundary | Host, Origin and content type; body size; JSON syntax; the whole scenario against the versioned schema (types, finite numbers, ranges, list lengths, unique names, known behaviours, `end_time / dt` budget); `plugins` against the bundled allow-list | `guard.ts`, `http.ts`, `schema/` | `tests/js/guards.test.ts`, `tests/js/schema.test.ts`, `tests/js/security.test.ts` |
+| Engine | Its own defensive clamps and rejects (e.g. `dt <= 0`). A failure here is a bug, not user input. | `minisim_pkg/` | `tests/test_physics_invariants.py` |
 
-- frontend validation improves the user experience but is not a substitute for backend validation;
-- backend validation should reject malformed or unsupported input before passing it to another process;
-- process-level errors should be surfaced as clear application errors;
-- error messages should identify the invalid field where practical without exposing secrets or sensitive data.
+Rules the backend follows:
 
-For each validation rule, record the source file and test that verifies it, if one exists.
+- A rejected request produces a structured `4xx` and never reaches Python.
+- The error body is `{error, code}` plus, for validation, `issues[]` of
+  `{path, code, message}` where `path` is a JSON path such as
+  `platforms[2].weapons[0].pk`.
+- A Python traceback is never sent to the client. A non-zero exit returns `500
+  run_failed` with the engine's last `SomeError: message` line only.
+- Model output (once AI features land) must pass the same schema as user input;
+  the schema is the single contract.
+
+See [ARCHITECTURE.md §6](ARCHITECTURE.md#6-trust-boundary-and-request-validation)
+for what each guard protects against, and
+[§7](ARCHITECTURE.md#7-known-open-issues) for engine behaviour that is
+documented but known to be approximate or wrong.
 
 ## 8. Recommended configuration table for future additions
 
@@ -311,7 +374,7 @@ Use this format when adding a verified general application setting:
 
 | Name | Type | Default | Units | Allowed values | Description | Defined in |
 |---|---|---|---|---|---|---|
-| `PYTHON_BIN` | String | `python` (Windows), `python3` (macOS/Linux) | N/A | Executable name or path; not validated | Python executable used by the backend integration | `mini-services/minisim-api/config.ts` (`PYTHON_BIN`) |
+| `PYTHON_BIN` | String | `python` (Windows), `python3` (macOS/Linux) | N/A | Executable name or path; not validated at startup, but a bad value produces a clean `500 python_unavailable` instead of a crash | Python executable used by the backend integration | `mini-services/minisim-api/config.ts` (`PYTHON_BIN`) |
 | `NEXT_PUBLIC_API_BASE` | String | `http://localhost:3031` | N/A | URL; not validated | Backend address used by the frontend | `src/lib/api.ts` (`BASE`) |
 
 ## 9. Keeping this document accurate
@@ -320,7 +383,7 @@ Before adding a parameter:
 
 1. Find its definition in source code or a schema.
 2. Find where it is validated and where its default is applied.
-3. Check tests for edge cases (none exist yet; note this when documenting).
+3. Check the tests for edge cases (`tests/js/schema.test.ts` for validation, `tests/test_physics_invariants.py` for engine behaviour).
 4. Confirm the unit from implementation or an authoritative project specification.
 5. Record the source location.
 6. Update this document whenever the implementation changes.
