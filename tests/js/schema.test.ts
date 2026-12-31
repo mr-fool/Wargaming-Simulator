@@ -81,6 +81,37 @@ test("every bundled scenario validates and is not modified", () => {
   }
 });
 
+test("satellites without a map origin are rejected with a field path", () => {
+  const satellite = {
+    name: "Argus",
+    side: "blue",
+    orbit: { alt_km: 700, inc_deg: 60, pass_at_s: 600 },
+    sensor: { min_elev_deg: 15 },
+  };
+  // Top-level list, as the older editor wrote it: no `space` block at all.
+  const topLevel = { ...baseAirGround(), satellites: [satellite] };
+  expectIssues(validateRunRequest({ scenario: topLevel, seed: 7 }), ["scenario.space.origin"]);
+
+  // A `space` block without an origin is refused the same way.
+  const noOrigin = { ...baseAirGround(), space: { satellites: [satellite] } };
+  expectIssues(validateRunRequest({ scenario: noOrigin, seed: 7 }), ["scenario.space.origin"]);
+
+  // With an origin both shapes validate.
+  for (const scenario of [
+    { ...baseAirGround(), space: { origin: { lat: 35, lon: 45 }, satellites: [satellite] } },
+    { ...baseAirGround(), satellites: [satellite], space: { origin: { lat: 35, lon: 45 } } },
+  ]) {
+    const result = validateRunRequest({ scenario, seed: 7 });
+    assert.equal(result.ok, true, JSON.stringify((result as any).issues));
+  }
+});
+
+test("an origin without satellites is still allowed", () => {
+  const scenario = { ...baseAirGround(), space: { origin: { lat: 35, lon: 45 } } };
+  const result = validateRunRequest({ scenario, seed: 7 });
+  assert.equal(result.ok, true, JSON.stringify((result as any).issues));
+});
+
 test("the empty-space starter payload validates", () => {
   const payload = {
     domain: "space",

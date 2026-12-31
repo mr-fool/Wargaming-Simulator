@@ -59,21 +59,33 @@ export function validateAirGround(c: Checker, scenario: Obj, path: string): void
 
   // Overhead satellites (optional block on an air-ground scenario).
   const space = c.optionalObject(scenario.space, `${path}.space`);
+  let satellites = 0;
+  let originOk = false;
   if (space) {
     const origin = c.optionalObject(space.origin, `${path}.space.origin`);
     if (origin) {
       c.number(origin, "lat", `${path}.space.origin`, { min: -90, max: 90 });
       c.number(origin, "lon", `${path}.space.origin`, { min: -180, max: 180 });
+      originOk = true;
     }
     const sats = c.array(space.satellites, `${path}.space.satellites`, LIMITS.maxSpaceObjects, false);
     sats?.forEach((entry, i) => validateOverheadSatellite(c, entry, `${path}.space.satellites[${i}]`));
+    satellites += sats?.length ?? 0;
   }
 
-  // The editor also emits `satellites` and `stations` at the top level. The
-  // engine currently only reads the `space` block, so these are inert — but
-  // they are still checked, so the shape is sound whichever path is used.
+  // The editor also emits `satellites` and `stations` at the top level; the
+  // engine merges that list into `space.satellites` (`scenario.overhead_spec`),
+  // so both shapes are checked the same way.
   const editorSats = c.array(scenario.satellites, `${path}.satellites`, LIMITS.maxSpaceObjects, false);
   editorSats?.forEach((entry, i) => validateOverheadSatellite(c, entry, `${path}.satellites[${i}]`));
+  satellites += editorSats?.length ?? 0;
+
+  // Satellites need the map placed on the Earth, so a scenario that flies any
+  // is rejected here with a field path instead of failing inside the engine.
+  if (satellites > 0 && !originOk) {
+    c.add(`${path}.space.origin`, "missing",
+      "is required when the scenario has satellites (it places the map on the Earth)");
+  }
 
   const editorStations = c.array(scenario.stations, `${path}.stations`, LIMITS.maxStations, false);
   editorStations?.forEach((entry, i) => validateStation(c, entry, `${path}.stations[${i}]`));
