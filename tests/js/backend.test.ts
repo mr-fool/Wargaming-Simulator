@@ -54,8 +54,8 @@ async function startServer(env: Record<string, string> = {}): Promise<Server> {
   // Fail loudly instead of silently testing whatever already owns the port.
   if (await portIsTaken()) {
     throw new Error(
-      `something is already listening on ${BASE} (is the desktop app or ` +
-        "`npm run dev` running?). Stop it before running the tests.",
+      `something is already listening on ${BASE} (is the desktop app ` +
+        "running?). Stop it before running the tests.",
     );
   }
 

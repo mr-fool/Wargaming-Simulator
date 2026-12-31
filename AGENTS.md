@@ -39,7 +39,7 @@ Repo: https://github.com/mr-fool/Wargaming-Simulator (main branch, latest commit
   - To change the default, edit the `spawnDistanceKm` initial value in `page.tsx` or the preset `defaults`.
 
 ## Constraints / decisions
-- The Electron desktop app is the supported runtime; the browser workflow (`npm run dev` + the backend dev server) stays for frontend development only. Keep Next.js/React as the renderer.
+- The Electron desktop app is the only runtime: it spawns the backend and the Next.js dev server itself. There is no standalone browser workflow and no `dev`/`build`/`start` npm script. Keep Next.js/React as the renderer.
 - Local model: `DeepSeek-R1-Distill-Llama-70B-Q4_K_S.gguf` on external drive, served via `llama-server` (winget Vulkan build).
 - Do NOT let the LLM perform orbital/radar physics math. Deterministic Python engine stays the calculator/verifier.
 - LLM goal: "visual code / brain" compiler:

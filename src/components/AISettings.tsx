@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState } from 'react';
 
 type LlamaStatus = {
   running: boolean;
@@ -22,12 +22,10 @@ declare global {
   }
 }
 
-// The Electron preload API only exists in the desktop renderer. Reading it
-// through useSyncExternalStore keeps the server render (false) and the client
-// render in sync without a setState-in-effect hydration flag.
-const subscribeElectron = () => () => {};
-const electronSnapshot = () => Boolean(window.electronAPI?.isElectron);
-const electronServerSnapshot = () => false;
+// The desktop app is the only runtime, so the preload API is expected. It is
+// still absent during the server render, which is why every access is guarded.
+const electronApi = () =>
+  typeof window === 'undefined' ? undefined : window.electronAPI;
 
 export function AISettings() {
   const [open, setOpen] = useState(false);
@@ -40,15 +38,9 @@ export function AISettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isElectron = useSyncExternalStore(
-    subscribeElectron,
-    electronSnapshot,
-    electronServerSnapshot,
-  );
-
   useEffect(() => {
-    if (!isElectron || !window.electronAPI) return;
-    const api = window.electronAPI;
+    const api = electronApi();
+    if (!api) return;
 
     const load = async () => {
       setModelPath(await api.getModelPath());
@@ -60,14 +52,15 @@ export function AISettings() {
       setStatus(await api.getLlamaStatus());
     }, 3000);
     return () => clearInterval(interval);
-  }, [isElectron]);
+  }, []);
 
   const handleSelectFile = async () => {
-    if (!window.electronAPI) return;
+    const api = electronApi();
+    if (!api) return;
     setBusy(true);
     setError(null);
     try {
-      const p = await window.electronAPI.selectModelFile();
+      const p = await api.selectModelFile();
       if (p) setModelPath(p);
     } finally {
       setBusy(false);
@@ -75,31 +68,31 @@ export function AISettings() {
   };
 
   const handleStart = async () => {
-    if (!window.electronAPI) return;
+    const api = electronApi();
+    if (!api) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await window.electronAPI.startLlamaServer();
+      const res = await api.startLlamaServer();
       if (!res.ok) setError(res.message);
-      setStatus(await window.electronAPI.getLlamaStatus());
+      setStatus(await api.getLlamaStatus());
     } finally {
       setBusy(false);
     }
   };
 
   const handleStop = async () => {
-    if (!window.electronAPI) return;
+    const api = electronApi();
+    if (!api) return;
     setBusy(true);
     setError(null);
     try {
-      await window.electronAPI.stopLlamaServer();
-      setStatus(await window.electronAPI.getLlamaStatus());
+      await api.stopLlamaServer();
+      setStatus(await api.getLlamaStatus());
     } finally {
       setBusy(false);
     }
   };
-
-  if (!isElectron) return null;
 
   return (
     <>

@@ -26,12 +26,11 @@ The guiding rule is simple: document only what the current implementation define
 | Scope | Environment of the backend process (also passed through by `npm run desktop`) |
 | Defined in | `mini-services/minisim-api/config.ts`, constant `PYTHON_BIN`; same rule in `electron/main.cjs`, `startBackend()` |
 
-PowerShell example:
+PowerShell example, before starting the desktop app:
 
 ```powershell
 $env:PYTHON_BIN = "py"
-cd mini-services/minisim-api
-npm run dev
+npm run desktop
 ```
 
 If the variable is not set, the backend uses `python` on Windows and `python3` on other platforms. The value is not validated; if it cannot be started, the run request fails and the error is returned to the frontend.

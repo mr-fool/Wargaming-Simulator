@@ -12,7 +12,7 @@ The repository is organised as a multi-part application:
 - **Desktop shell:** Electron integration under `electron/`.
 - **Static assets:** files served by the frontend from `public/`.
 
-The browser and desktop experiences share the frontend application. Desktop mode adds the Electron shell; browser mode runs the frontend and backend as separate development processes.
+The Electron desktop shell is the only runtime. It starts the backend and the Next.js dev server as child processes and loads the renderer in a BrowserWindow, so there is no standalone browser workflow to keep in step.
 
 **Single source of truth for simulation:** the Python engine under `mini-services/minisim-api/minisim_pkg/` is the only authoritative simulation. Frontend TypeScript code does request shaping (`scenarioBuilder.ts`) and preview/demo stand-ins (`engagementSim.ts`, `defaultAirDemo.ts`), never physics or engagement resolution that user-visible results depend on.
 
@@ -104,20 +104,7 @@ They share a common origin but have diverged deliberately (branding, navigation,
 and the parent-message contract). Changing the replay payload format means
 changing both; a change to one alone is a bug.
 
-## 4. Runtime modes
-
-### Browser development mode
-
-This is a development workflow, not a supported runtime: it skips the Electron
-shell, so the model file picker and the navigation guards do not exist. The
-browser workflow uses two independently started processes:
-
-1. The backend development process runs from `mini-services/minisim-api`.
-2. The frontend development process runs from the repository root.
-3. The user opens the frontend at `http://localhost:3000`.
-4. The frontend communicates with the backend for work that requires the Python engine.
-
-Both processes must remain available during a browser session.
+## 4. Runtime mode
 
 ### Desktop mode
 

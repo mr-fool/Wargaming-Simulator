@@ -1,16 +1,15 @@
 # Wargaming Simulator
 
-A local-first wargaming simulator with an optional AI advisor. The supported
-runtime is the Electron desktop app; the same Next.js frontend and Node backend
-also run as separate development processes in a browser tab. The simulation
-engine is Python; the orchestration layer is a small Node/TypeScript HTTP
-service; the AI features talk to any GGUF model through
+A local-first wargaming simulator with an optional AI advisor. It runs as an
+Electron desktop app; the renderer is Next.js and the simulation engine is
+Python. The orchestration layer is a small Node/TypeScript HTTP service, and the
+AI features talk to any GGUF model through
 [llama.cpp](https://github.com/ggerganov/llama.cpp).
 
 ## Features
 
 - **Local-first** — no cloud, no accounts, no telemetry. Runs entirely on your machine.
-- **Desktop first** — one command opens a native Electron window; a browser workflow exists for frontend development.
+- **Desktop only** — one command opens a native Electron window; the app starts and stops its own backend.
 - **Pluggable AI advisor** — optional `/ai/debrief` and `/ai/commander` endpoints
   powered by any GGUF model via `llama-server`. Model path is picked through a
   native file dialog and persisted per-user (no hard-coded paths).
@@ -36,28 +35,6 @@ service; the AI features talk to any GGUF model through
 
 ## Quick start
 
-### Browser mode (development)
-
-The desktop app is the supported runtime. Use this path when working on the
-frontend: it runs the same code without Electron, so anything that needs the
-desktop shell (the model file picker, navigation guards) is unavailable.
-
-```bash
-npm install
-npm run dev
-```
-
-Then open <http://localhost:3000>. The frontend talks to the backend at
-`http://localhost:3031`, which you also need running:
-
-```bash
-cd mini-services/minisim-api
-npm install
-npm run dev
-```
-
-### Desktop mode
-
 ```bash
 npm install
 npm run desktop
@@ -71,8 +48,8 @@ This single command:
 4. Opens a native 1600×1000 window pointed at the app.
 5. Kills everything cleanly when you close the window.
 
-You do **not** need a browser tab or a `.env.local` file — `NEXT_PUBLIC_API_BASE`
-is injected into the Next.js child process automatically.
+You do **not** need a `.env.local` file — `NEXT_PUBLIC_API_BASE` is injected into
+the Next.js child process automatically.
 
 ## Environment variables
 
@@ -120,17 +97,12 @@ Any GGUF model should work; smaller models (e.g. 7B/8B) are much faster to load.
    responds on `/health`.
 5. The backend's `/ai/*` endpoints are now live.
 
-You can also start the server manually:
+You can also start the server manually, in which case the app finds it on
+`localhost:8080` and the AI Settings panel reports it as healthy:
 
 ```bash
 llama-server -m /path/to/model.gguf --port 8080 --host 127.0.0.1
 ```
-
-### Setup (browser mode)
-
-Native file dialogs are Electron-only. In browser mode, start `llama-server`
-manually as shown above and use the AI features directly — the backend will
-detect it on `localhost:8080`.
 
 ### Architecture
 
