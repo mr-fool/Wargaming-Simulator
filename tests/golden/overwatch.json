@@ -5,7 +5,7 @@
   "seed": 7,
   "summary": {
     "domain": "air-ground",
-    "end": 2226.0,
+    "end": 3600.0,
     "events": [
       [
         330.0,
@@ -48,17 +48,7 @@
         "satellite Argus is overhead"
       ],
       [
-        502.0,
-        "DETECT",
-        "satellite Argus detects Watch"
-      ],
-      [
-        502.0,
-        "DETECT",
-        "satellite Argus detects Fang2"
-      ],
-      [
-        508.0,
+        504.0,
         "DETECT",
         "Hawk4 detects Viper3"
       ],
@@ -88,7 +78,7 @@
         "Hawk4 fires air missile at Viper2"
       ],
       [
-        516.0,
+        514.0,
         "FIRE",
         "Hawk1 fires air missile at Viper1"
       ],
@@ -103,74 +93,79 @@
         "Viper2 fires air missile at Hawk4"
       ],
       [
-        532.0,
-        "DETECT",
-        "satellite Argus detects Fang1"
+        538.0,
+        "KILL",
+        "Hawk2 destroys Viper1"
       ],
       [
-        546.0,
+        538.0,
         "KILL",
         "Hawk3 destroys Viper2"
       ],
       [
-        546.0,
-        "KILL",
-        "Viper2 destroys Hawk3"
-      ],
-      [
-        546.0,
-        "MISS",
-        "air missile from Hawk2 misses Viper1"
-      ],
-      [
-        546.0,
+        538.0,
         "MISS",
         "air missile from Viper1 misses Hawk2"
       ],
       [
-        546.0,
-        "FIRE",
-        "Hawk2 fires air missile at Viper1"
-      ],
-      [
-        546.0,
-        "FIRE",
-        "Viper1 fires air missile at Hawk2"
-      ],
-      [
-        548.0,
+        538.0,
         "MISS",
-        "air missile from Hawk4 finds Viper2 already destroyed"
+        "air missile from Viper2 misses Hawk3"
       ],
       [
-        550.0,
-        "KILL",
-        "Hawk1 destroys Viper1"
+        538.0,
+        "MISS",
+        "air missile from Hawk4 finds its target already destroyed"
       ],
       [
-        550.0,
+        538.0,
+        "MISS",
+        "air missile from Hawk1 finds its target already destroyed"
+      ],
+      [
+        544.0,
+        "MISS",
+        "air missile from Viper1 misses Hawk1"
+      ],
+      [
+        544.0,
         "KILL",
         "Viper2 destroys Hawk4"
       ],
       [
-        552.0,
-        "KILL",
-        "Viper1 destroys Hawk1"
+        562.0,
+        "DETECT",
+        "satellite Argus detects Watch"
       ],
       [
-        564.0,
-        "MISS",
-        "air missile from Hawk2 finds Viper1 already destroyed"
+        562.0,
+        "DETECT",
+        "satellite Argus detects Fang2"
       ],
       [
-        564.0,
-        "KILL",
-        "Viper1 destroys Hawk2"
-      ],
-      [
-        696.0,
+        568.0,
         "FIRE",
-        "Viper3 fires air missile at Crow"
+        "Hawk3 fires air missile at Viper3"
+      ],
+      [
+        568.0,
+        "FIRE",
+        "Viper3 fires air missile at Hawk3"
+      ],
+      [
+        572.0,
+        "DETECT",
+        "satellite Argus detects Fang1"
+      ],
+      [
+        594.0,
+        "KILL",
+        "Hawk3 destroys Viper3"
+      ],
+      [
+        594.0,
+        "KILL",
+        "Viper3 destroys Hawk3"
       ],
       [
         712.0,
@@ -178,37 +173,37 @@
         "satellite Argus has passed out of view"
       ],
       [
-        732.0,
-        "KILL",
-        "Viper3 destroys Crow"
-      ],
-      [
-        1650.0,
+        1686.0,
         "DETECT",
-        "Owl detects Viper3"
+        "Watch detects Hawk2"
       ],
       [
-        2060.0,
+        1722.0,
+        "DETECT",
+        "Watch detects Hawk1"
+      ],
+      [
+        2056.0,
         "DETECT",
         "Fang1 detects Wasp2"
       ],
       [
-        2060.0,
+        2056.0,
         "FIRE",
         "Fang1 fires interceptor at Wasp2"
       ],
       [
-        2084.0,
+        2078.0,
         "MISS",
         "interceptor from Fang1 misses Wasp2"
       ],
       [
-        2084.0,
+        2080.0,
         "FIRE",
         "Fang1 fires interceptor at Wasp2"
       ],
       [
-        2106.0,
+        2100.0,
         "KILL",
         "Fang1 destroys Wasp2"
       ],
@@ -223,7 +218,7 @@
         "Fang2 fires interceptor at Wasp4"
       ],
       [
-        2156.0,
+        2152.0,
         "KILL",
         "Fang2 destroys Wasp4"
       ],
@@ -248,26 +243,36 @@
         "Fang1 fires interceptor at Wasp1"
       ],
       [
-        2206.0,
+        2202.0,
         "KILL",
         "Fang2 destroys Wasp3"
       ],
       [
-        2226.0,
+        2222.0,
         "KILL",
         "Fang1 destroys Wasp1"
+      ],
+      [
+        2724.0,
+        "DETECT",
+        "Watch detects Hawk2"
+      ],
+      [
+        2754.0,
+        "DETECT",
+        "Watch detects Hawk1"
       ]
     ],
     "final_state": {
       "Crow": [
         130.0,
-        80.75,
+        90.35,
         9,
-        90.0,
+        -90.0,
+        1,
         0,
-        0,
-        0,
-        0.878
+        1,
+        0.4
       ],
       "Fang1": [
         225,
@@ -290,89 +295,89 @@
         -1
       ],
       "Hawk1": [
-        156.03,
-        129.5,
+        81.59,
+        138.39,
         8,
-        -77.0,
+        -172.2,
+        1,
         0,
-        0,
-        0,
-        0.862
+        1,
+        0.1
       ],
       "Hawk2": [
-        157.18,
-        121.95,
+        81.11,
+        128.11,
         8,
-        -76.8,
+        -172.4,
+        1,
         0,
-        0,
-        0,
-        0.859
+        1,
+        0.1
       ],
       "Hawk3": [
-        155.52,
-        74.78,
+        161.25,
+        62.94,
         8,
-        -5.5,
+        -59.0,
+        0,
+        0,
+        0,
+        0.851
+      ],
+      "Hawk4": [
+        154.07,
+        69.82,
+        8,
+        -55.4,
         0,
         0,
         0,
         0.864
       ],
-      "Hawk4": [
-        155.25,
-        70.35,
-        8,
-        -57.1,
-        0,
-        0,
-        0,
-        0.863
-      ],
       "Owl": [
         60.0,
-        89.86,
+        100.36,
         10,
-        90.0,
+        -90.0,
         1,
         0,
         1,
-        0.722
+        0.55
       ],
       "Viper1": [
-        171.13,
-        123.82,
+        173.61,
+        123.56,
         8,
         174.0,
         0,
         0,
         0,
-        0.863
+        0.865
       ],
       "Viper2": [
-        172.11,
-        73.17,
+        173.61,
+        73.08,
         8,
-        174.5,
+        174.6,
         0,
         0,
         0,
-        0.864
+        0.865
       ],
       "Viper3": [
-        245.05,
-        38.49,
+        171.65,
+        45.66,
         8,
-        111.2,
-        1,
+        121.0,
         0,
-        1,
-        0.444
+        0,
+        0,
+        0.851
       ],
       "Wasp1": [
-        206.72,
-        137.78,
-        0.189,
+        206.58,
+        137.84,
+        0.191,
         -23.1,
         0,
         0,
@@ -380,19 +385,19 @@
         0.689
       ],
       "Wasp2": [
-        207.14,
-        129.07,
+        206.82,
+        129.06,
         0.15,
         3.0,
         0,
         0,
         0,
-        0.715
+        0.716
       ],
       "Wasp3": [
-        206.63,
-        57.32,
-        0.196,
+        206.48,
+        57.26,
+        0.197,
         22.7,
         0,
         0,
@@ -400,8 +405,8 @@
         0.697
       ],
       "Wasp4": [
-        210.23,
-        92.82,
+        210.07,
+        92.8,
         0.15,
         10.2,
         0,
@@ -421,13 +426,13 @@
       ]
     },
     "first_t": 0.0,
-    "frame_count": 372,
-    "frame_digest": "f62f7582b0da6eb9ed49d0b3a212159a3bf09d40b4463e77f97c457f3c4503d5",
+    "frame_count": 601,
+    "frame_digest": "78ff3e33bb8233f6805ead1a84539befda6a1202f599db0c34b08b58fd88a43d",
     "height": 200,
-    "last_t": 2226.0,
+    "last_t": 3600.0,
     "losses": {
-      "blue": 5,
-      "red": 2
+      "blue": 2,
+      "red": 3
     },
     "name": "Overwatch",
     "platforms": [
@@ -531,112 +536,105 @@
     "shots": [
       [
         510.0,
-        544.8,
+        538.0,
         1,
         10,
-        "miss"
+        "kill"
       ],
       [
         510.0,
-        544.7,
+        538.0,
         2,
         11,
         "kill"
       ],
       [
         510.0,
-        544.8,
+        538.0,
         10,
         1,
         "miss"
       ],
       [
         510.0,
-        544.7,
+        538.0,
         11,
         2,
-        "kill"
+        "miss"
       ],
       [
         512.0,
-        546.4,
+        538.0,
         3,
         11,
         "miss"
       ],
       [
-        516.0,
-        549.2,
+        514.0,
+        538.0,
         0,
         10,
-        "kill"
+        "miss"
       ],
       [
         518.0,
-        550.7,
+        544.0,
         10,
         0,
-        "kill"
+        "miss"
       ],
       [
         518.0,
-        549.9,
+        544.0,
         11,
         3,
         "kill"
       ],
       [
-        546.0,
-        562.8,
-        1,
-        10,
-        "miss"
-      ],
-      [
-        546.0,
-        562.8,
-        10,
-        1,
-        "kill"
-      ],
-      [
-        696.0,
-        730.2,
+        568.0,
+        594.0,
+        2,
         12,
-        5,
         "kill"
       ],
       [
-        2060.0,
-        2084.0,
+        568.0,
+        594.0,
+        12,
+        2,
+        "kill"
+      ],
+      [
+        2056.0,
+        2078.0,
         14,
         7,
         "miss"
       ],
       [
-        2084.0,
-        2105.8,
+        2080.0,
+        2100.0,
         14,
         7,
         "kill"
       ],
       [
         2118.0,
-        2154.2,
+        2152.0,
         15,
         9,
         "kill"
       ],
       [
         2180.0,
-        2204.4,
+        2202.0,
         15,
         8,
         "kill"
       ],
       [
         2200.0,
-        2224.4,
+        2222.0,
         14,
         6,
         "kill"
@@ -647,6 +645,6 @@
       "red"
     ],
     "width": 300,
-    "winner": "red"
+    "winner": "blue"
   }
 }
