@@ -201,18 +201,9 @@ export function buildCurrentSpaceScenario(): Record<string, unknown> {
     };
   });
 
-  const baseDt =
-    typeof base.dt === "number"
-      ? base.dt
-      : typeof (state as Record<string, unknown>).dt === "number"
-        ? ((state as unknown as { dt: number }).dt)
-        : 10;
+  const baseDt = typeof base.dt === "number" ? base.dt : state.dt;
   const baseEnd =
-    typeof base.end_time === "number"
-      ? base.end_time
-      : typeof (state as Record<string, unknown>).end_time === "number"
-        ? ((state as unknown as { end_time: number }).end_time)
-        : 7200;
+    typeof base.end_time === "number" ? base.end_time : state.end_time;
 
   return {
     ...base,

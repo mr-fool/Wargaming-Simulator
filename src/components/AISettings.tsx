@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 type LlamaStatus = {
   running: boolean;
@@ -22,8 +22,14 @@ declare global {
   }
 }
 
+// The Electron preload API only exists in the desktop renderer. Reading it
+// through useSyncExternalStore keeps the server render (false) and the client
+// render in sync without a setState-in-effect hydration flag.
+const subscribeElectron = () => () => {};
+const electronSnapshot = () => Boolean(window.electronAPI?.isElectron);
+const electronServerSnapshot = () => false;
+
 export function AISettings() {
-  const [mounted, setMounted] = useState(false);
   const [open, setOpen] = useState(false);
   const [modelPath, setModelPath] = useState<string | null>(null);
   const [status, setStatus] = useState<LlamaStatus>({
@@ -34,15 +40,14 @@ export function AISettings() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  useEffect(() => {
-    setMounted(true);
-  }, []);
+  const isElectron = useSyncExternalStore(
+    subscribeElectron,
+    electronSnapshot,
+    electronServerSnapshot,
+  );
 
-  const isElectron =
-    mounted && typeof window !== 'undefined' && Boolean(window.electronAPI?.isElectron);
-
   useEffect(() => {
-    if (!mounted || !isElectron || !window.electronAPI) return;
+    if (!isElectron || !window.electronAPI) return;
     const api = window.electronAPI;
 
     const load = async () => {
@@ -55,7 +60,7 @@ export function AISettings() {
       setStatus(await api.getLlamaStatus());
     }, 3000);
     return () => clearInterval(interval);
-  }, [mounted, isElectron]);
+  }, [isElectron]);
 
   const handleSelectFile = async () => {
     if (!window.electronAPI) return;

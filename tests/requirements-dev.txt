@@ -1,0 +1,4 @@
+# Python test dependencies for the engine and entry-script tests.
+# Install with:  python -m pip install -r tests/requirements-dev.txt
+# The engine itself uses the standard library only (see PARAMETERS.md §1).
+pytest>=8.0

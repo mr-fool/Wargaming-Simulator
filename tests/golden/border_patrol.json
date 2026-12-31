@@ -1,0 +1,778 @@
+{
+  "note": "Regression/parity baseline, not physical validation. Records what run_scenario.py returned for this bundled scenario at seed 7.",
+  "scenario": "border_patrol",
+  "script": "run_scenario.py",
+  "seed": 7,
+  "summary": {
+    "domain": "air-ground",
+    "end": 3600.0,
+    "events": [
+      [
+        330.0,
+        "DETECT",
+        "Owl detects Viper2"
+      ],
+      [
+        342.0,
+        "DETECT",
+        "Owl detects Viper1"
+      ],
+      [
+        474.0,
+        "DETECT",
+        "Watch detects Crow"
+      ],
+      [
+        476.0,
+        "DETECT",
+        "Viper1 detects Hawk1"
+      ],
+      [
+        476.0,
+        "DETECT",
+        "Viper1 detects Hawk2"
+      ],
+      [
+        476.0,
+        "DETECT",
+        "Viper2 detects Hawk3"
+      ],
+      [
+        476.0,
+        "DETECT",
+        "Viper2 detects Hawk4"
+      ],
+      [
+        504.0,
+        "DETECT",
+        "Hawk4 detects Viper3"
+      ],
+      [
+        510.0,
+        "FIRE",
+        "Hawk2 fires air missile at Viper1"
+      ],
+      [
+        510.0,
+        "FIRE",
+        "Hawk3 fires air missile at Viper2"
+      ],
+      [
+        510.0,
+        "FIRE",
+        "Viper1 fires air missile at Hawk2"
+      ],
+      [
+        510.0,
+        "FIRE",
+        "Viper2 fires air missile at Hawk3"
+      ],
+      [
+        512.0,
+        "FIRE",
+        "Hawk4 fires air missile at Viper2"
+      ],
+      [
+        514.0,
+        "FIRE",
+        "Hawk1 fires air missile at Viper1"
+      ],
+      [
+        518.0,
+        "FIRE",
+        "Viper1 fires air missile at Hawk1"
+      ],
+      [
+        518.0,
+        "FIRE",
+        "Viper2 fires air missile at Hawk4"
+      ],
+      [
+        546.0,
+        "MISS",
+        "air missile from Hawk3 misses Viper2"
+      ],
+      [
+        546.0,
+        "MISS",
+        "air missile from Viper2 misses Hawk3"
+      ],
+      [
+        546.0,
+        "KILL",
+        "Hawk2 destroys Viper1"
+      ],
+      [
+        546.0,
+        "KILL",
+        "Viper1 destroys Hawk2"
+      ],
+      [
+        546.0,
+        "FIRE",
+        "Hawk3 fires air missile at Viper2"
+      ],
+      [
+        546.0,
+        "FIRE",
+        "Viper2 fires air missile at Hawk3"
+      ],
+      [
+        548.0,
+        "KILL",
+        "Hawk4 destroys Viper2"
+      ],
+      [
+        550.0,
+        "MISS",
+        "air missile from Hawk1 finds Viper1 already destroyed"
+      ],
+      [
+        550.0,
+        "KILL",
+        "Viper2 destroys Hawk4"
+      ],
+      [
+        552.0,
+        "KILL",
+        "Viper1 destroys Hawk1"
+      ],
+      [
+        564.0,
+        "MISS",
+        "air missile from Hawk3 finds Viper2 already destroyed"
+      ],
+      [
+        564.0,
+        "MISS",
+        "air missile from Viper2 misses Hawk3"
+      ],
+      [
+        570.0,
+        "FIRE",
+        "Hawk3 fires air missile at Viper3"
+      ],
+      [
+        570.0,
+        "FIRE",
+        "Viper3 fires air missile at Hawk3"
+      ],
+      [
+        606.0,
+        "KILL",
+        "Hawk3 destroys Viper3"
+      ],
+      [
+        606.0,
+        "MISS",
+        "air missile from Viper3 misses Hawk3"
+      ],
+      [
+        1608.0,
+        "DETECT",
+        "Watch detects Hawk3"
+      ],
+      [
+        2056.0,
+        "DETECT",
+        "Fang1 detects Wasp2"
+      ],
+      [
+        2056.0,
+        "FIRE",
+        "Fang1 fires interceptor at Wasp2"
+      ],
+      [
+        2082.0,
+        "MISS",
+        "interceptor from Fang1 misses Wasp2"
+      ],
+      [
+        2082.0,
+        "FIRE",
+        "Fang1 fires interceptor at Wasp2"
+      ],
+      [
+        2106.0,
+        "MISS",
+        "interceptor from Fang1 misses Wasp2"
+      ],
+      [
+        2106.0,
+        "FIRE",
+        "Fang1 fires interceptor at Wasp2"
+      ],
+      [
+        2112.0,
+        "DETECT",
+        "Watch detects Wasp4"
+      ],
+      [
+        2112.0,
+        "FIRE",
+        "Fang2 fires interceptor at Wasp4"
+      ],
+      [
+        2128.0,
+        "KILL",
+        "Fang1 destroys Wasp2"
+      ],
+      [
+        2150.0,
+        "MISS",
+        "interceptor from Fang2 misses Wasp4"
+      ],
+      [
+        2150.0,
+        "FIRE",
+        "Fang2 fires interceptor at Wasp4"
+      ],
+      [
+        2160.0,
+        "FIRE",
+        "Fang1 fires interceptor at Wasp4"
+      ],
+      [
+        2184.0,
+        "DETECT",
+        "Fang2 detects Wasp3"
+      ],
+      [
+        2184.0,
+        "FIRE",
+        "Fang2 fires interceptor at Wasp3"
+      ],
+      [
+        2186.0,
+        "KILL",
+        "Fang2 destroys Wasp4"
+      ],
+      [
+        2200.0,
+        "DETECT",
+        "Fang1 detects Wasp1"
+      ],
+      [
+        2200.0,
+        "FIRE",
+        "Fang1 fires interceptor at Wasp1"
+      ],
+      [
+        2206.0,
+        "MISS",
+        "interceptor from Fang1 finds Wasp4 already destroyed"
+      ],
+      [
+        2210.0,
+        "MISS",
+        "interceptor from Fang2 misses Wasp3"
+      ],
+      [
+        2212.0,
+        "FIRE",
+        "Fang2 fires interceptor at Wasp3"
+      ],
+      [
+        2226.0,
+        "MISS",
+        "interceptor from Fang1 misses Wasp1"
+      ],
+      [
+        2226.0,
+        "FIRE",
+        "Fang1 fires interceptor at Wasp1"
+      ],
+      [
+        2234.0,
+        "MISS",
+        "interceptor from Fang2 misses Wasp3"
+      ],
+      [
+        2234.0,
+        "FIRE",
+        "Fang2 fires interceptor at Wasp3"
+      ],
+      [
+        2250.0,
+        "MISS",
+        "interceptor from Fang1 misses Wasp1"
+      ],
+      [
+        2254.0,
+        "MISS",
+        "interceptor from Fang2 misses Wasp3"
+      ],
+      [
+        2254.0,
+        "FIRE",
+        "Fang2 fires interceptor at Wasp3"
+      ],
+      [
+        2274.0,
+        "MISS",
+        "interceptor from Fang2 misses Wasp3"
+      ],
+      [
+        2450.0,
+        "STRIKE",
+        "Wasp3 misses Fang2"
+      ],
+      [
+        2470.0,
+        "KILL",
+        "Wasp1 destroys Fang1"
+      ],
+      [
+        2556.0,
+        "DETECT",
+        "Watch detects Hawk3"
+      ]
+    ],
+    "final_state": {
+      "Crow": [
+        130.0,
+        90.35,
+        9,
+        -90.0,
+        1,
+        0,
+        1,
+        0.4
+      ],
+      "Fang1": [
+        225,
+        130,
+        0.0,
+        0.0,
+        0,
+        0,
+        0,
+        -1
+      ],
+      "Fang2": [
+        225,
+        65,
+        0.0,
+        0.0,
+        1,
+        0,
+        2,
+        -1
+      ],
+      "Hawk1": [
+        155.36,
+        128.9,
+        8,
+        -76.4,
+        0,
+        0,
+        0,
+        0.862
+      ],
+      "Hawk2": [
+        155.39,
+        125.46,
+        8,
+        -6.0,
+        0,
+        0,
+        0,
+        0.864
+      ],
+      "Hawk3": [
+        81.5,
+        69.91,
+        8,
+        179.9,
+        1,
+        0,
+        1,
+        0.1
+      ],
+      "Hawk4": [
+        155.47,
+        70.84,
+        8,
+        -57.8,
+        0,
+        0,
+        0,
+        0.863
+      ],
+      "Owl": [
+        60.0,
+        100.36,
+        10,
+        -90.0,
+        1,
+        0,
+        1,
+        0.55
+      ],
+      "Viper1": [
+        172.12,
+        123.72,
+        8,
+        174.0,
+        0,
+        0,
+        0,
+        0.864
+      ],
+      "Viper2": [
+        171.62,
+        73.27,
+        8,
+        174.6,
+        0,
+        0,
+        0,
+        0.863
+      ],
+      "Viper3": [
+        170.79,
+        48.04,
+        8,
+        118.9,
+        0,
+        0,
+        0,
+        0.849
+      ],
+      "Wasp1": [
+        224.83,
+        130.07,
+        0.15,
+        -23.1,
+        0,
+        0,
+        1,
+        0.656
+      ],
+      "Wasp2": [
+        208.9,
+        129.17,
+        0.15,
+        3.0,
+        0,
+        0,
+        0,
+        0.712
+      ],
+      "Wasp3": [
+        224.79,
+        64.91,
+        0.15,
+        22.7,
+        0,
+        0,
+        1,
+        0.664
+      ],
+      "Wasp4": [
+        212.59,
+        93.25,
+        0.15,
+        10.2,
+        0,
+        0,
+        0,
+        0.708
+      ],
+      "Watch": [
+        250,
+        100,
+        0.0,
+        0.0,
+        1,
+        0,
+        2,
+        -1
+      ]
+    },
+    "first_t": 0.0,
+    "frame_count": 601,
+    "frame_digest": "50151c2490ccaee2a9ed76d179722d429bec0d99db1d8993836692fb7d0d6cd0",
+    "height": 200,
+    "last_t": 3600.0,
+    "losses": {
+      "blue": 3,
+      "red": 4
+    },
+    "name": "Border Patrol",
+    "platforms": [
+      [
+        "Hawk1",
+        "blue",
+        "fighter",
+        "air"
+      ],
+      [
+        "Hawk2",
+        "blue",
+        "fighter",
+        "air"
+      ],
+      [
+        "Hawk3",
+        "blue",
+        "fighter",
+        "air"
+      ],
+      [
+        "Hawk4",
+        "blue",
+        "fighter",
+        "air"
+      ],
+      [
+        "Owl",
+        "blue",
+        "scout",
+        "air"
+      ],
+      [
+        "Crow",
+        "blue",
+        "jammer",
+        "air"
+      ],
+      [
+        "Wasp1",
+        "blue",
+        "drone",
+        "air"
+      ],
+      [
+        "Wasp2",
+        "blue",
+        "drone",
+        "air"
+      ],
+      [
+        "Wasp3",
+        "blue",
+        "drone",
+        "air"
+      ],
+      [
+        "Wasp4",
+        "blue",
+        "drone",
+        "air"
+      ],
+      [
+        "Viper1",
+        "red",
+        "fighter",
+        "air"
+      ],
+      [
+        "Viper2",
+        "red",
+        "fighter",
+        "air"
+      ],
+      [
+        "Viper3",
+        "red",
+        "fighter",
+        "air"
+      ],
+      [
+        "Watch",
+        "red",
+        "radar",
+        "ground"
+      ],
+      [
+        "Fang1",
+        "red",
+        "launcher",
+        "ground"
+      ],
+      [
+        "Fang2",
+        "red",
+        "launcher",
+        "ground"
+      ]
+    ],
+    "shots": [
+      [
+        510.0,
+        544.8,
+        1,
+        10,
+        "kill"
+      ],
+      [
+        510.0,
+        544.7,
+        2,
+        11,
+        "miss"
+      ],
+      [
+        510.0,
+        544.8,
+        10,
+        1,
+        "kill"
+      ],
+      [
+        510.0,
+        544.7,
+        11,
+        2,
+        "miss"
+      ],
+      [
+        512.0,
+        546.4,
+        3,
+        11,
+        "kill"
+      ],
+      [
+        514.0,
+        548.7,
+        0,
+        10,
+        "miss"
+      ],
+      [
+        518.0,
+        550.7,
+        10,
+        0,
+        "kill"
+      ],
+      [
+        518.0,
+        549.9,
+        11,
+        3,
+        "kill"
+      ],
+      [
+        546.0,
+        562.7,
+        2,
+        11,
+        "miss"
+      ],
+      [
+        546.0,
+        563.2,
+        11,
+        2,
+        "miss"
+      ],
+      [
+        570.0,
+        604.0,
+        2,
+        12,
+        "kill"
+      ],
+      [
+        570.0,
+        604.0,
+        12,
+        2,
+        "miss"
+      ],
+      [
+        2056.0,
+        2080.3,
+        14,
+        7,
+        "miss"
+      ],
+      [
+        2082.0,
+        2104.2,
+        14,
+        7,
+        "miss"
+      ],
+      [
+        2106.0,
+        2126.1,
+        14,
+        7,
+        "kill"
+      ],
+      [
+        2112.0,
+        2148.4,
+        15,
+        9,
+        "miss"
+      ],
+      [
+        2150.0,
+        2185.2,
+        15,
+        9,
+        "kill"
+      ],
+      [
+        2160.0,
+        2204.3,
+        14,
+        9,
+        "miss"
+      ],
+      [
+        2184.0,
+        2208.1,
+        15,
+        8,
+        "miss"
+      ],
+      [
+        2200.0,
+        2224.4,
+        14,
+        6,
+        "miss"
+      ],
+      [
+        2212.0,
+        2233.6,
+        15,
+        8,
+        "miss"
+      ],
+      [
+        2226.0,
+        2248.2,
+        14,
+        6,
+        "miss"
+      ],
+      [
+        2234.0,
+        2253.8,
+        15,
+        8,
+        "miss"
+      ],
+      [
+        2254.0,
+        2272.4,
+        15,
+        8,
+        "miss"
+      ]
+    ],
+    "sides": [
+      "blue",
+      "red"
+    ],
+    "width": 300,
+    "winner": "blue"
+  }
+}

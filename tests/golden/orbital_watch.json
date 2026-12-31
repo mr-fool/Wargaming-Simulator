@@ -1,0 +1,837 @@
+{
+  "note": "Regression/parity baseline, not physical validation. Records what run_scenario.py returned for this bundled scenario at seed 7.",
+  "scenario": "orbital_watch",
+  "script": "run_scenario.py",
+  "seed": 7,
+  "summary": {
+    "domain": "space",
+    "dt": 10,
+    "end_time": 7200,
+    "events": [
+      [
+        0.0,
+        "TRACK",
+        "blue acquires Relic (radar)"
+      ],
+      [
+        0.0,
+        "TRACK",
+        "blue acquires Shard (radar)"
+      ],
+      [
+        0.0,
+        "TRACK",
+        "red acquires Lookout-2 (radar)"
+      ],
+      [
+        300.0,
+        "BURN",
+        "Courier transfer burn: 151.3 m/s -> 300 x 850 km"
+      ],
+      [
+        600.0,
+        "BURN",
+        "Prowler departs for Sentinel: 145.6 m/s -> 886 x 1401 km"
+      ],
+      [
+        640.0,
+        "TRACK",
+        "blue acquires Hulk-3 (radar)"
+      ],
+      [
+        820.0,
+        "TRACK",
+        "red acquires Beacon (radar)"
+      ],
+      [
+        940.0,
+        "TRACK",
+        "red acquires Courier (radar)"
+      ],
+      [
+        1080.0,
+        "TRACK",
+        "red acquires Lookout-1 (radar)"
+      ],
+      [
+        1180.0,
+        "TRACK",
+        "blue acquires Prowler (space)"
+      ],
+      [
+        1200.0,
+        "TRACK",
+        "blue acquires Tumbler (radar)"
+      ],
+      [
+        1740.0,
+        "TRACK",
+        "blue acquires Derelict (optical)"
+      ],
+      [
+        1760.0,
+        "TRACK",
+        "blue acquires Oldsat-1 (radar)"
+      ],
+      [
+        1800.0,
+        "COLLISION",
+        "Hulk-3 and Derelict collide"
+      ],
+      [
+        1800.0,
+        "DEBRIS",
+        "14 trackable fragments created"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 3 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 4 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 5 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 6 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 7 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 8 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Derelict frag 1 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Derelict frag 2 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Derelict frag 3 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Derelict frag 6 (optical)"
+      ],
+      [
+        1820.0,
+        "TRACK",
+        "blue acquires Derelict frag 8 (optical)"
+      ],
+      [
+        1840.0,
+        "TRACK",
+        "blue acquires Derelict frag 4 (optical)"
+      ],
+      [
+        1840.0,
+        "TRACK",
+        "blue acquires Derelict frag 5 (optical)"
+      ],
+      [
+        1840.0,
+        "TRACK",
+        "blue acquires Derelict frag 7 (optical)"
+      ],
+      [
+        2620.0,
+        "TRACK",
+        "blue acquires Shard (radar)"
+      ],
+      [
+        2660.0,
+        "TRACK",
+        "red acquires Lookout-4 (radar)"
+      ],
+      [
+        3000.0,
+        "TRACK",
+        "blue acquires Relic (radar)"
+      ],
+      [
+        3185.0,
+        "BURN",
+        "Courier circularise: 148.3 m/s -> 850 x 850 km"
+      ],
+      [
+        3300.0,
+        "WARNING",
+        "Beacon: predicted pass of Shard at 0.77 km in 2983 s"
+      ],
+      [
+        3300.0,
+        "BURN",
+        "Beacon avoidance burn: 1.0 m/s -> 1196 x 1200 km"
+      ],
+      [
+        3300.0,
+        "AVOID",
+        "Beacon dodges Shard: miss 0.77 km -> 5.6 km"
+      ],
+      [
+        3320.0,
+        "TRACK",
+        "red acquires Derelict frag 3 (radar)"
+      ],
+      [
+        3320.0,
+        "TRACK",
+        "red acquires Derelict frag 5 (radar)"
+      ],
+      [
+        3439.0,
+        "CONJUNCTION",
+        "Sentinel passes Prowler at 0.34 km"
+      ],
+      [
+        3480.0,
+        "TRACK",
+        "red acquires Derelict frag 6 (radar)"
+      ],
+      [
+        3480.0,
+        "TRACK",
+        "red acquires Derelict frag 8 (radar)"
+      ],
+      [
+        3560.0,
+        "TRACK",
+        "red acquires Derelict frag 2 (radar)"
+      ],
+      [
+        3600.0,
+        "BURN",
+        "Prowler matches orbit with Sentinel: 124.9 m/s -> 1400 x 1400 km"
+      ],
+      [
+        3600.0,
+        "ARRIVE",
+        "Prowler holds 20.0 km from Sentinel"
+      ],
+      [
+        4220.0,
+        "TRACK",
+        "blue acquires Tumbler (radar)"
+      ],
+      [
+        4240.0,
+        "TRACK",
+        "red acquires Sentinel (radar)"
+      ],
+      [
+        4260.0,
+        "TRACK",
+        "red acquires Lookout-3 (radar)"
+      ],
+      [
+        4500.0,
+        "BURN",
+        "Prowler departs for Sentinel: 13.0 m/s -> 1396 x 1434 km"
+      ],
+      [
+        4560.0,
+        "TRACK",
+        "blue acquires Oldsat-1 (radar)"
+      ],
+      [
+        5840.0,
+        "TRACK",
+        "red acquires Lookout-2 (radar)"
+      ],
+      [
+        6000.0,
+        "BURN",
+        "Prowler matches orbit with Sentinel: 13.0 m/s -> 1400 x 1400 km"
+      ],
+      [
+        6000.0,
+        "ARRIVE",
+        "Prowler holds 2.0 km from Sentinel"
+      ],
+      [
+        6000.0,
+        "PROXIMITY",
+        "Sentinel and Prowler are 2.0 km apart and co-orbiting"
+      ],
+      [
+        6280.0,
+        "TRACK",
+        "blue acquires Relic (radar)"
+      ],
+      [
+        6282.2,
+        "CONJUNCTION",
+        "Beacon passes Shard at 5.63 km"
+      ],
+      [
+        6740.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 6 (radar)"
+      ],
+      [
+        6780.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 4 (radar)"
+      ],
+      [
+        6900.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 5 (radar)"
+      ],
+      [
+        7100.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 3 (radar)"
+      ],
+      [
+        7100.0,
+        "TRACK",
+        "blue acquires Hulk-3 frag 7 (radar)"
+      ],
+      [
+        7100.0,
+        "TRACK",
+        "red acquires Courier (radar)"
+      ],
+      [
+        7160.0,
+        "TRACK",
+        "blue acquires Oldsat-1 (radar)"
+      ]
+    ],
+    "first_t": 0.0,
+    "frame_count": 240,
+    "frame_digest": "090fb78acb1f226150a10b885c551d9a5c26f65da8614e2f957c289e7fb8d971",
+    "last_t": 7170.0,
+    "name": "Orbital Watch",
+    "objects": [
+      {
+        "alive": true,
+        "dv_kms": 0.049,
+        "first_orbit": {
+          "a_km": 7578.137,
+          "apogee_alt_km": 1200.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 55.0,
+          "m0_deg": 0.0,
+          "perigee_alt_km": 1200.0,
+          "period_s": 6565.301256,
+          "raan_deg": 20.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Beacon",
+        "segment_count": 2,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7778.137,
+          "apogee_alt_km": 1400.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 55.0,
+          "m0_deg": 175.0,
+          "perigee_alt_km": 1400.0,
+          "period_s": 6826.912915,
+          "raan_deg": 40.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Sentinel",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.20037,
+        "first_orbit": {
+          "a_km": 6678.137,
+          "apogee_alt_km": 300.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 0.0,
+          "perigee_alt_km": 300.0,
+          "period_s": 5431.177129,
+          "raan_deg": 15.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Courier",
+        "segment_count": 3,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.703504,
+        "first_orbit": {
+          "a_km": 7278.137,
+          "apogee_alt_km": 900.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 55.0,
+          "m0_deg": 165.0,
+          "perigee_alt_km": 900.0,
+          "period_s": 6179.329019,
+          "raan_deg": 40.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Prowler",
+        "segment_count": 5,
+        "side": "red"
+      },
+      {
+        "alive": false,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7158.137,
+          "apogee_alt_km": 780.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 65.0,
+          "m0_deg": 40.0,
+          "perigee_alt_km": 780.0,
+          "period_s": 6027.135978,
+          "raan_deg": 110.0
+        },
+        "kind": "rocket body",
+        "lost_at": 1810.0,
+        "name": "Hulk-3",
+        "segment_count": 1,
+        "side": "none"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7378.137,
+          "apogee_alt_km": 1000.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 82.0,
+          "m0_deg": 300.0,
+          "perigee_alt_km": 1000.0,
+          "period_s": 6307.119407,
+          "raan_deg": 200.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Oldsat-1",
+        "segment_count": 1,
+        "side": "none"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 6998.137,
+          "apogee_alt_km": 620.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 97.0,
+          "m0_deg": 120.0,
+          "perigee_alt_km": 620.0,
+          "period_s": 5826.189965,
+          "raan_deg": 310.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Oldsat-2",
+        "segment_count": 1,
+        "side": "none"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 8100,
+          "apogee_alt_km": 2693.863,
+          "argp_deg": 45.0,
+          "e": 0.12,
+          "epoch_s": 0.0,
+          "inc_deg": 30.0,
+          "m0_deg": 200.0,
+          "perigee_alt_km": 749.863,
+          "period_s": 7255.018243,
+          "raan_deg": 60.0
+        },
+        "kind": "rocket body",
+        "lost_at": null,
+        "name": "Tumbler",
+        "segment_count": 1,
+        "side": "none"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7306.767827,
+          "apogee_alt_km": 935.937595,
+          "argp_deg": 90.0,
+          "e": 0.001,
+          "epoch_s": 0.0,
+          "inc_deg": 45.0,
+          "m0_deg": 180.0,
+          "perigee_alt_km": 921.324059,
+          "period_s": 6215.827338,
+          "raan_deg": 120.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Relic",
+        "segment_count": 1,
+        "side": "none"
+      },
+      {
+        "alive": false,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7158.137,
+          "apogee_alt_km": 780.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 1800,
+          "inc_deg": 80.0,
+          "m0_deg": 29.62259,
+          "perigee_alt_km": 780.0,
+          "period_s": 6027.135978,
+          "raan_deg": -90.700138
+        },
+        "kind": "satellite",
+        "lost_at": 1810.0,
+        "name": "Derelict",
+        "segment_count": 1,
+        "side": "none"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7578.537,
+          "apogee_alt_km": 1200.4,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 3000,
+          "inc_deg": 85.0,
+          "m0_deg": 12.693077,
+          "perigee_alt_km": 1200.4,
+          "period_s": 6565.821072,
+          "raan_deg": -170.161999
+        },
+        "kind": "rocket body",
+        "lost_at": null,
+        "name": "Shard",
+        "segment_count": 1,
+        "side": "none"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 0.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 0.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-1",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 90.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 0.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-2",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 180.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 0.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-3",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 270.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 0.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-4",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 30.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 120.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-5",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 120.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 120.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-6",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 210.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 120.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-7",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 300.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 120.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-8",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 60.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 240.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-9",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 150.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 240.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-10",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 240.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 240.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-11",
+        "segment_count": 1,
+        "side": "blue"
+      },
+      {
+        "alive": true,
+        "dv_kms": 0.0,
+        "first_orbit": {
+          "a_km": 7178.137,
+          "apogee_alt_km": 800.0,
+          "argp_deg": 0.0,
+          "e": 0.0,
+          "epoch_s": 0.0,
+          "inc_deg": 60.0,
+          "m0_deg": 330.0,
+          "perigee_alt_km": 800.0,
+          "period_s": 6052.413549,
+          "raan_deg": 240.0
+        },
+        "kind": "satellite",
+        "lost_at": null,
+        "name": "Lookout-12",
+        "segment_count": 1,
+        "side": "blue"
+      }
+    ],
+    "stations": [
+      "North Radar",
+      "Island Radar",
+      "South Radar",
+      "Desert Optical",
+      "Steppe Radar"
+    ],
+    "targets": [
+      {
+        "lat": 35,
+        "lon": 45,
+        "name": "Area A"
+      },
+      {
+        "lat": 0,
+        "lon": 110,
+        "name": "Area B"
+      },
+      {
+        "lat": -45,
+        "lon": -70,
+        "name": "Area C"
+      }
+    ]
+  }
+}
