@@ -157,7 +157,7 @@ This section explains every field in the editor: what it does, its key and unit 
 
 Defaults: `Simulation.__init__` in `sim.py`; blank-scenario values in `src/app/page.tsx` (`newScenario`). These settings are taken from the loaded scenario and are not shown in the editor.
 
-**How a run ends (air/ground):** the run stops as soon as only one side has units with weapons left (that side wins), or neither does (draw). At `end_time`, the side with fewer losses wins. Source: `Simulation.winner()` in `sim.py`.
+**How a run ends (air/ground):** a side wins when every armed unit of an opponent that *had* armed units is destroyed. When only one side ever fielded armed units there is no attrition victory to win, so the run plays out to `end_time` and the side with fewer losses wins (a tie is a draw). Source: `Simulation.winner()` in `sim.py`.
 
 ### 4.2 Air and ground units
 
@@ -202,10 +202,22 @@ Source: `Platform.__init__`, `Sensor` and `Weapon` in `mini-services/minisim-api
 | Hit probability | `pk` | 0–1 | 0.5 | 0.45–0.7 | Chance one shot hits. |
 | Ammo | `ammo` | shots | 4 | 2–6 | Shots carried. A unit with no ammo returns home. |
 | Damage | `damage` | hit points | 1 | 1 (air-to-air) · 2 (air-to-ground) | HP removed by a hit. |
-| *(file only)* Weapon speed | `speed_kms` | km/s | 1.0 | — | Sets time of flight (`distance ÷ speed`). |
+| *(file only)* Weapon speed | `speed_kms` | km/s | 1.0 | air-to-air 1.0 · air-to-ground 0.3 | Speed of the round in flight. |
+| *(file only)* Minimum range | `min_range_km` | km | 0 | — | A round cannot be launched closer than this. |
+| *(file only)* Fuse radius | `kill_km` | km | 0.25 | — | The round counts as arriving when it is this close to the target. |
+| *(file only)* Motor time | `ttl_s` | s | 2 × range ÷ speed | — | How long the round can fly before it is out of energy and misses. |
 | *(file only)* Reload | `reload_s` | s | 10 | — | Time between shots. |
 
-A weapon fires only at targets detected in the last 10 seconds (`FRESH_S` in `behaviors.py`).
+A weapon fires only at targets detected in the last 10 seconds (`FRESH_S` in `behaviors.py`), and only inside its launch envelope: `min_range_km ≤ distance ≤ range_km`, target alive, ammo left, reload finished (`Simulation.fire()`).
+
+**How a shot resolves.** The round is a missile in flight, not an instant roll:
+
+1. **Launch.** It leaves the shooter's position and is recorded in `sim.shots` with a predicted arrival time.
+2. **Guidance.** Every step it re-aims at the target's *predicted* position after the round's own time of flight (two refinement passes, `Simulation._lead_point()`), so a crossing target is led rather than chased to where it was seen.
+3. **Arrival.** When it comes within `kill_km` of the live target, `pk` is rolled once and `damage` is applied.
+4. **Failure modes.** A round whose target is destroyed first, or that flies longer than `ttl_s` (the target outran it), is logged as a `MISS` and never rolls `pk`.
+
+Consequences worth knowing: flight time is real (a 25 km air-to-ground shot at 0.3 km/s takes ~83 s), a unit waits for its round to land before firing at the same target again, and a fast target can outrun a slow round. Lethality itself (`pk`, `damage`) is still a parametric model, not a computed probability of kill.
 
 **How the values interact**
 

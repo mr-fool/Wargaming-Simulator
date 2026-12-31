@@ -176,24 +176,35 @@ def test_airground_units_respect_their_speed_cap(name, bundled_runs):
 @pytest.mark.parametrize("name", [n for n in _harness.BUNDLED if n != "orbital_watch"])
 def test_airground_heading_matches_direction_of_travel(name, bundled_runs):
     """Between two frames the engine steers along the bearing to its
-    destination, so a constant heading must match the displacement. Intervals
-    where the unit turned (heading changed) are skipped: the net displacement
-    there is a chord, not a straight run."""
+    destination, so a constant heading must match the displacement.
+
+    Replay frames are 5 s apart while the engine steps in 2 s, so a unit can
+    turn and come back inside one interval; the chord then points somewhere
+    else. An interval is only checked when the heading is identical across the
+    two intervals around it (so no turn happened in between) and the chord is
+    long enough for the 0.01 km position rounding to stay inside the
+    tolerance.
+    """
     replay = _airground(bundled_runs[name])
+    frames = replay["frames"]
     checked = 0
-    for before, after in zip(replay["frames"], replay["frames"][1:]):
+    for i in range(1, len(frames) - 2):
+        before, after = frames[i], frames[i + 1]
         for index, platform in enumerate(replay["platforms"]):
-            x0, y0, heading0 = before["p"][index][:2] + [before["p"][index][3]]
-            x1, y1, heading1 = after["p"][index][:2] + [after["p"][index][3]]
+            headings = [f["p"][index][3] for f in frames[i - 1:i + 3]]
+            if len(set(headings)) != 1:
+                continue
+            x0, y0 = before["p"][index][:2]
+            x1, y1 = after["p"][index][:2]
             dx, dy = x1 - x0, y1 - y0
-            if heading0 != heading1 or math.hypot(dx, dy) <= 0.5:
+            if math.hypot(dx, dy) <= 1.5:
                 continue
             checked += 1
             bearing = math.degrees(math.atan2(dy, dx))
-            deviation = abs((bearing - heading1 + 180.0) % 360.0 - 180.0)
+            deviation = abs((bearing - headings[0] + 180.0) % 360.0 - 180.0)
             assert deviation <= HEADING_TOL_DEG, (
                 f"{name}: {platform['name']} moved on bearing {bearing:.1f} deg "
-                f"with heading {heading1:.1f} deg at t={after['t']}"
+                f"with heading {headings[0]:.1f} deg at t={after['t']}"
             )
     assert checked > 0, f"{name}: no straight-line movement to check"
 

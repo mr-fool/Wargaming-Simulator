@@ -177,14 +177,15 @@ test("space orbits keep the form the editor holds", () => {
   const objects = buildCurrentSpaceScenario().objects as Record<string, any>[];
 
   assert.deepEqual(objects[0].orbit, { alt_km: 700, inc_deg: 60, raan_deg: 10, u_deg: 20 });
-  // Only the circular-orbit fields survive the a_km branch; e / argp / m_deg
-  // are dropped, so an eccentric element set reaches Python as a circle. This
-  // is pinned as-is and flagged in the Phase 1 findings.
+  // An element set stays an element set: the eccentricity reaches Python, so
+  // an orbit given as a_km + e is not silently circularised (F3).
   assert.deepEqual(objects[1].orbit, {
     a_km: 7178.137,
+    e: 0.001,
     inc_deg: 53,
     raan_deg: 0,
-    u_deg: 0,
+    argp_deg: 0,
+    m_deg: 0,
   });
   assert.deepEqual(objects[2].orbit.tle, ["1 x", "2 y"]);
   assert.deepEqual(objects[3].orbit.intercept, { with: "Target", at_s: 600 });
@@ -311,12 +312,12 @@ test("units sharing a preset but differing in template get their own copy", () =
 
   assert.equal(platforms[0].template, "mig-29");
   assert.equal(platforms[1].template, "mig-29-2");
-  // The suffix search skips keys that already exist, so a later unit that
-  // happens to match "mig-29-2" still gets a fresh copy rather than sharing it.
-  assert.equal(platforms[2].template, "mig-29-3");
+  // Units 2 and 3 have identical templates, so they share one copy instead of
+  // minting "mig-29-3" for no gain (F10).
+  assert.equal(platforms[2].template, "mig-29-2");
   assert.equal(templates["mig-29"].hp, 1);
   assert.equal(templates["mig-29-2"].hp, 2);
-  assert.equal(templates["mig-29-3"].hp, 2);
+  assert.equal(Object.keys(templates).length, 2, "no duplicate template copy");
 });
 
 test("altitude and waypoints are copied only when the unit sets them", () => {

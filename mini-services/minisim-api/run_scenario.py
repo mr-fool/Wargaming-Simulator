@@ -112,6 +112,9 @@ def run_airground(scn: dict, seed):
     path = _stage(scn)
     try:
         sim = scenario_mod.load(path, seed=seed, outputs=False)
+        # The replay is built from the platforms' own state, so the per-step
+        # position history would only cost memory. render.py still asks for it.
+        sim.record_history = False
         # minisim's loader has no "heading" key; apply the editor's value
         # (degrees, 0 = +x, counter-clockwise, as in sim.bearing).
         for spec in scn.get("platforms", []):

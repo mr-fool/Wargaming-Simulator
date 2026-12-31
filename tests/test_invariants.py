@@ -116,12 +116,12 @@ def test_verify_mission_reports_an_affordable_plan():
 
 
 def test_verify_mission_reports_an_unaffordable_plan():
-    """A burn the budget cannot pay for is reported as a failed row.
+    """A burn the budget cannot pay for is reported as a failed row and the
+    plan is reported as over budget.
 
     The engine aborts the burn instead of over-spending, so `total_dv_kms`
-    stays 0 and the failure lives in `rows[0]`. `within_budget` is computed
-    from fuel actually spent, so it stays true; the plan's `ok` is what says
-    the plan does not fly.
+    (what was spent) stays 0. `within_budget` answers a different question -
+    does the plan fit - and must say no.
     """
     payload = _verify_payload()
     payload["scenario"]["objects"][0]["sequence"] = [
@@ -135,6 +135,8 @@ def test_verify_mission_reports_an_unaffordable_plan():
     assert "lacks fuel" in result["rows"][0]["why"]
     assert result["total_dv_kms"] == 0.0
     assert result["rows"][0]["orbit_after"] is None
+    assert result["planned_dv_kms"] > result["budget_kms"]
+    assert result["within_budget"] is False
 
 
 def test_verify_mission_rejects_an_unknown_object():

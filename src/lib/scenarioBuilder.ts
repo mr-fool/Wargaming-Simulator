@@ -119,11 +119,20 @@ function spaceOrbit(
   }
 
   if (typeof o.a_km === "number" && Number.isFinite(o.a_km)) {
+    // An element set stays an element set: e, argp and mean anomaly all reach
+    // Python, so an eccentric orbit does not silently become a circle.
     return {
       a_km: o.a_km,
+      e: typeof o.e === "number" && Number.isFinite(o.e) ? o.e : 0,
       inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
       raan_deg: typeof o.raan_deg === "number" ? o.raan_deg : 0,
-      u_deg: typeof o.u_deg === "number" ? o.u_deg : 0,
+      argp_deg: typeof o.argp_deg === "number" ? o.argp_deg : 0,
+      m_deg:
+        typeof o.m_deg === "number"
+          ? o.m_deg
+          : typeof o.u_deg === "number"
+            ? o.u_deg
+            : 0,
     };
   }
 
@@ -320,24 +329,29 @@ function buildAirGroundScenario(): Record<string, unknown> {
     ...((base.templates as Record<string, Record<string, unknown>>) ?? {}),
   };
 
-  const usedKeys = new Set<string>();
+  /** A key whose template is byte-identical to `tpl`, if one exists. */
+  const keyForTemplate = (tpl: Record<string, unknown>): string | undefined => {
+    const wanted = JSON.stringify(tpl);
+    return Object.keys(templates).find(
+      (key) => JSON.stringify(templates[key]) === wanted,
+    );
+  };
+
   const platforms = state.airUnits.map((u: AirUnitEntry) => {
-    let tplKey = u.presetKey || "unit";
     const { tpl: tplObj, domain, kind, icon, comms_km, mobile, speed } =
       backfillAirTemplate(u, presets);
+    const preferred = u.presetKey || "unit";
 
-    const existing = templates[tplKey];
-    if (
-      existing &&
-      usedKeys.has(tplKey) &&
-      JSON.stringify(existing) !== JSON.stringify(tplObj)
-    ) {
+    // Reuse any template that already holds this exact content - the unit's
+    // own key or a copy an earlier unit created - so identical units share
+    // one template and the payload does not grow with every duplicate.
+    let tplKey = keyForTemplate(tplObj) ?? preferred;
+    if (templates[tplKey] && JSON.stringify(templates[tplKey]) !== JSON.stringify(tplObj)) {
       let suffix = 2;
-      while (templates[`${tplKey}-${suffix}`]) suffix++;
-      tplKey = `${tplKey}-${suffix}`;
+      while (templates[`${preferred}-${suffix}`]) suffix++;
+      tplKey = `${preferred}-${suffix}`;
     }
 
-    usedKeys.add(tplKey);
     templates[tplKey] = tplObj;
 
     const platform: Record<string, unknown> = {

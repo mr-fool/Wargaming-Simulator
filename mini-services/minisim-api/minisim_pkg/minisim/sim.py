@@ -19,6 +19,8 @@ MAST_KM = 0.03           # antenna height added to both ends of a sight line
 HORIZON_K = 130.0        # radar horizon: d_km = K * (sqrt(h1_km) + sqrt(h2_km))
 CLIMB_COST = 5.0         # climbing 1 km burns as much fuel as flying this many km
 LOITER = 0.5             # holding in the air burns fuel like flying at this speed fraction
+KILL_KM = 0.25           # default proximity-fuse radius of a guided weapon
+TTL_FACTOR = 2.0         # a missile may fly this many range-crossings before it is out of energy
 
 
 def hdist(a, b):
@@ -62,19 +64,51 @@ class Sensor:
 @dataclass
 class Weapon:
     name: str = "weapon"
-    range_km: float = 20.0
-    speed_kms: float = 1.0     # used for time of flight
-    pk: float = 0.5            # probability of a hit
+    range_km: float = 20.0     # maximum launch range
+    speed_kms: float = 1.0     # cruise speed of the round
+    pk: float = 0.5            # probability of a hit once the fuse triggers
     damage: float = 1.0
     ammo: int = 4
     reload_s: float = 10.0
     domains: tuple = ("air",)
     ready_at: float = 0.0
     capacity: int = -1         # filled in from ammo; used when rearming
+    min_range_km: float = 0.0  # cannot be launched closer than this
+    kill_km: float = KILL_KM   # proximity-fuse radius
+    ttl_s: float = 0.0         # motor time; 0 = derived from range and speed
 
     def __post_init__(self):
         if self.capacity < 0:
             self.capacity = self.ammo
+        if self.ttl_s <= 0:
+            self.ttl_s = TTL_FACTOR * self.range_km / max(self.speed_kms, 1e-6)
+
+
+@dataclass
+class Missile:
+    """A guided weapon in flight.
+
+    Constant speed, lead-pursuit guidance, a proximity fuse and a finite motor
+    time. The engine advances it every step, so a round can miss because the
+    target manoeuvred or because it ran out of energy - not only because the
+    probability roll failed.
+    """
+    shooter: str
+    target: str
+    weapon: str
+    side: str
+    pos: tuple
+    speed_kms: float
+    pk: float
+    damage: float
+    kill_km: float
+    ttl_s: float
+    t0: float
+    aim: tuple
+    shot: dict
+
+    def flown(self, t):
+        return t - self.t0
 
 
 @dataclass
@@ -119,6 +153,7 @@ class Platform:
         self.turnaround_s = turnaround_s    # time on the ground to refuel and rearm
         self.landed = False
         self.landed_at = 0.0
+        self.vel = (0.0, 0.0, 0.0)          # km/s, updated by move()
         self.sensors = []
         self.weapons = []
         self.jammers = []
@@ -222,14 +257,16 @@ class Platform:
 
     def move(self, sim):
         if self.landed or self.max_speed <= 0:
+            self.vel = (0.0, 0.0, 0.0)
             return
+        x0, y0, z0 = self.pos
         x, y, z = self.pos
-        step = 0.0
+        budget = self.max_speed * sim.dt      # ground distance available this step
         if self.dest is not None:
             d = hdist(self.pos, self.dest)
             if d > 1e-6:
                 self.heading = bearing(self.pos, self.dest)
-                step = min(d, self.max_speed * sim.dt)
+                step = min(d, budget)
                 x = min(max(x + (self.dest[0] - x) / d * step, 0), sim.width)
                 y = min(max(y + (self.dest[1] - y) / d * step, 0), sim.height)
         climbed = 0.0
@@ -244,8 +281,13 @@ class Platform:
         else:
             z = sim.terrain.height(x, y)
         self.pos = (x, y, z)
+        self.vel = ((x - x0) / sim.dt, (y - y0) / sim.dt, (z - z0) / sim.dt)
         if self.fuel is not None:
-            flown = step if step > 0 else LOITER * self.max_speed * sim.dt
+            # Charge for the ground distance actually covered: the map clamp
+            # can cancel a step, and reaching the destination early leaves the
+            # rest of it as a hold.
+            moved = hdist((x0, y0), (x, y))
+            flown = moved + LOITER * max(0.0, budget - moved)
             self.fuel -= self.burn_per_km * (flown + CLIMB_COST * climbed)
             if self.fuel <= 0:
                 self.fuel = 0.0
@@ -255,7 +297,7 @@ class Platform:
 
 class Simulation:
     def __init__(self, width=300, height=200, dt=2.0, end_time=3600,
-                 seed=None, name="scenario", terrain=None):
+                 seed=None, name="scenario", terrain=None, record_history=True):
         if (isinstance(dt, bool) or not isinstance(dt, (int, float))
                 or not math.isfinite(dt) or dt <= 0):
             raise ValueError(f"dt must be a positive finite number, got {dt!r}")
@@ -273,6 +315,8 @@ class Simulation:
         self.observers = []              # output adaptors, see adaptors.py
         self.detections = []             # (observer, target) seen during this step
         self.shots = []                  # every shot fired, for replays
+        self.missiles = []               # rounds still in flight
+        self.record_history = record_history   # off when nothing plots the run
         self._started = self._finished = False
         self.in_flight = set()           # (shooter name, target name)
         self._queue = []
@@ -341,43 +385,107 @@ class Simulation:
         heapq.heappush(self._queue, (self.time + delay, next(self._counter), fn))
 
     def fire(self, shooter, weapon, track):
+        """Launch one round at a tracked target.
+
+        The launch envelope is checked here as well as in the behaviour, so a
+        plug-in cannot fire outside the weapon's range. Returns the Missile, or
+        None when the shot is not allowed.
+        """
+        target = self.platforms.get(track.target)
+        if target is None or not target.alive:
+            return None
+        if weapon.ammo <= 0 or self.time < weapon.ready_at:
+            return None
+        r = dist(shooter.pos, target.pos)
+        if r > weapon.range_km or r < weapon.min_range_km:
+            return None
         weapon.ammo -= 1
         weapon.ready_at = self.time + weapon.reload_s
-        tof = dist(shooter.pos, track.pos) / weapon.speed_kms
-        self.in_flight.add((shooter.name, track.target))
-        shot = {"t0": self.time, "t1": self.time + tof, "from": shooter.name,
-                "to": track.target, "weapon": weapon.name, "result": "in flight"}
+        self.in_flight.add((shooter.name, target.name))
+        shot = {"t0": self.time, "t1": self.time + r / weapon.speed_kms,
+                "from": shooter.name, "to": target.name,
+                "weapon": weapon.name, "result": "in flight"}
         self.shots.append(shot)
-        self.log("FIRE", f"{shooter.name} fires {weapon.name} at {track.target}",
-                 {shooter.side, track.side})
-        self.schedule(tof, lambda s=shooter, w=weapon, t=track.target:
-                      self._resolve(s, w, t, shot))
+        self.log("FIRE", f"{shooter.name} fires {weapon.name} at {target.name}",
+                 {shooter.side, target.side})
+        missile = Missile(shooter.name, target.name, weapon.name, shooter.side,
+                          tuple(shooter.pos), weapon.speed_kms, weapon.pk,
+                          weapon.damage, weapon.kill_km, weapon.ttl_s,
+                          self.time, tuple(target.pos), shot)
+        self.missiles.append(missile)
+        return missile
 
-    def _resolve(self, shooter, weapon, target_name, shot=None):
-        target = self.platforms[target_name]
-        self.in_flight.discard((shooter.name, target_name))
-        sides = {shooter.side, target.side}
-        before = (target.alive, target.hp)
-        self._apply_hit(shooter, weapon, target, sides)
-        if shot is not None:
-            shot["result"] = ("kill" if before[0] and not target.alive
-                              else "hit" if target.hp < before[1] else "miss")
+    # ---- guided weapons -------------------------------------------------------
+    @staticmethod
+    def _lead_point(missile, target):
+        """Where to aim: the target's position after the round's own time of
+        flight. Two refinement passes are enough at these speed ratios."""
+        aim = target.pos
+        for _ in range(2):
+            tof = dist(missile.pos, aim) / missile.speed_kms
+            aim = (target.pos[0] + target.vel[0] * tof,
+                   target.pos[1] + target.vel[1] * tof,
+                   target.pos[2] + target.vel[2] * tof)
+        return aim
 
-    def _apply_hit(self, shooter, weapon, target, sides):
-        if not target.alive:
-            self.log("MISS", f"{weapon.name} from {shooter.name} finds "
-                             f"{target.name} already destroyed", sides)
-        elif self.rng.random() < weapon.pk:
-            target.hp -= weapon.damage
+    def _advance_missiles(self):
+        """Fly every round one step, then resolve arrivals and burnouts."""
+        if not self.missiles:
+            return
+        flying = []
+        for m in self.missiles:
+            target = self.platforms.get(m.target)
+            if target is None or not target.alive:
+                self._expire(m, target, "finds its target already destroyed"
+                             if target is not None else "loses its target")
+                continue
+            m.aim = self._lead_point(m, target)
+            d = dist(m.pos, m.aim)
+            step = m.speed_kms * self.dt
+            if d <= step:
+                m.pos = m.aim
+            else:
+                f = step / d
+                m.pos = (m.pos[0] + (m.aim[0] - m.pos[0]) * f,
+                         m.pos[1] + (m.aim[1] - m.pos[1]) * f,
+                         m.pos[2] + (m.aim[2] - m.pos[2]) * f)
+            if dist(m.pos, target.pos) <= m.kill_km:
+                self._detonate(m, target)
+            elif m.flown(self.time + self.dt) > m.ttl_s:
+                self._expire(m, target, "runs out of energy before reaching "
+                             f"{target.name}")
+            else:
+                flying.append(m)
+        self.missiles = flying
+
+    def _detonate(self, missile, target):
+        """Proximity fuse: roll the probability of a hit and apply damage."""
+        self.in_flight.discard((missile.shooter, missile.target))
+        missile.shot["t1"] = round(self.time, 3)
+        sides = {missile.side, target.side}
+        if self.rng.random() < missile.pk:
+            target.hp -= missile.damage
             if target.hp <= 0:
                 target.alive = False
-                self.log("KILL", f"{shooter.name} destroys {target.name}", sides)
+                missile.shot["result"] = "kill"
+                self.log("KILL", f"{missile.shooter} destroys {target.name}", sides)
             else:
-                self.log("HIT", f"{shooter.name} damages {target.name} "
+                missile.shot["result"] = "hit"
+                self.log("HIT", f"{missile.shooter} damages {target.name} "
                                 f"({target.hp:g}/{target.max_hp:g} hp)", sides)
         else:
-            self.log("MISS", f"{weapon.name} from {shooter.name} misses "
+            missile.shot["result"] = "miss"
+            self.log("MISS", f"{missile.weapon} from {missile.shooter} misses "
                              f"{target.name}", sides)
+
+    def _expire(self, missile, target, why):
+        self.in_flight.discard((missile.shooter, missile.target))
+        missile.shot["t1"] = round(self.time, 3)
+        missile.shot["result"] = "miss"
+        sides = {missile.side}
+        if target is not None:
+            sides.add(target.side)
+        self.log("MISS", f"{missile.weapon} from {missile.shooter} {why}", sides)
 
     # ---- main loop -------------------------------------------------------------
     def _share_tracks(self, alive):
@@ -407,12 +515,14 @@ class Simulation:
             p.think(self)
         for p in alive:
             p.move(self)
+        self._advance_missiles()
         self.time += self.dt
         while self._queue and self._queue[0][0] <= self.time:
             _, _, fn = heapq.heappop(self._queue)
             fn()
-        for p in alive:
-            self.history[p.name].append(p.pos)
+        if self.record_history:
+            for p in alive:
+                self.history[p.name].append(p.pos)
         for o in self.observers:
             o.on_step(self)
 
@@ -431,12 +541,20 @@ class Simulation:
         return out
 
     def winner(self):
-        """Return a side name, 'draw', or None while the fight is still on."""
+        """Return a side name, 'draw', or None while the fight is still on.
+
+        A side only wins by destroying the armed strength of an opponent that
+        had some. When just one side ever fielded armed units there is no
+        attrition victory to win, so the run plays out to `end_time` and is
+        decided on losses - it does not end at t = 0.
+        """
+        combatants = {p.side for p in self.platforms.values() if p.armed}
         fighting = {p.side for p in self.platforms.values() if p.alive and p.armed}
-        if len(fighting) == 1:
-            return next(iter(fighting))
-        if not fighting:
-            return "draw"
+        if len(combatants) >= 2:
+            if len(fighting) == 1:
+                return next(iter(fighting))
+            if not fighting:
+                return "draw"
         if self.time >= self.end_time:
             losses = self.losses()
             best = min(losses.values())

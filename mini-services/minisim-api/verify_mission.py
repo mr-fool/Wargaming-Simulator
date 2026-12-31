@@ -124,14 +124,19 @@ def main():
     rows.sort(key=lambda r: r["at"])
 
     total = sum(r["dv_kms"] for r in rows if r["ok"])
+    # `total` is what the run actually spent; a burn the budget refused spends
+    # nothing. Whether the *plan* fits is a separate question, so compare the
+    # dv every step asked for, including the ones that failed.
+    planned = sum(r["dv_kms"] for r in rows)
     ok = all(r["ok"] for r in rows) and obj.alive and obj.orbit.perigee_alt >= ATMOSPHERE_KM
     budget_out = None if budget >= 1e8 else budget
     out = {
         "ok": ok,
         "total_dv_kms": round(total, 4),
         "total_dv_ms": round(total * 1000, 2),
+        "planned_dv_kms": round(planned, 4),
         "budget_kms": budget_out,
-        "within_budget": budget_out is None or total <= budget_out + 1e-9,
+        "within_budget": budget_out is None or planned <= budget_out + 1e-9,
         "rows": [{
             "step": r["step"] if r["step"] is not None else -1,
             "at": round(r["at"], 1),

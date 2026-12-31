@@ -627,13 +627,18 @@ class SpaceSim:
     # ---- conjunctions, collisions, debris, avoidance -------------------------------------
     def _conjunctions(self, states):
         objs = self.alive()
-        reach = (16.0 * self.dt + self.conjunction_km) ** 2
         hits = []
         for i, a in enumerate(objs):
             ra, va = states[a.name]
             for b in objs[i + 1:]:
                 rb, vb = states[b.name]
                 d = sub(ra, rb)
+                # A pair can only reach the screening distance inside one step
+                # if it is already within relative-speed * dt of each other.
+                # A fixed window (it used to be 16 km/s) silently missed fast
+                # crossings; this is the exact bound for the linear model that
+                # closest_approach() assumes.
+                reach = (norm(sub(va, vb)) * self.dt + self.conjunction_km) ** 2
                 if dot(d, d) > reach:
                     continue
                 tau, miss = closest_approach(ra, va, rb, vb, self.dt)
@@ -657,14 +662,34 @@ class SpaceSim:
                 self.log("CONJUNCTION", f"{a.name} passes {b.name} at "
                                         f"{miss:.2f} km", tca)
 
+    def _ejecta(self, count, sigma):
+        """`count` kick vectors with zero net momentum and RMS `sigma` km/s.
+
+        Random directions are drawn, their mean is removed so the fragments
+        carry no bulk momentum, and the remainder is scaled to the requested
+        spread. Equal fragment masses, so zero net kick is zero net momentum.
+        """
+        raw = []
+        for _ in range(count):
+            v = (self.rng.gauss(0.0, 1.0), self.rng.gauss(0.0, 1.0),
+                 self.rng.gauss(0.0, 1.0))
+            n = norm(v)
+            raw.append(scale(v, 1.0 / n) if n > 1e-9 else (1.0, 0.0, 0.0))
+        mean = scale((sum(v[0] for v in raw), sum(v[1] for v in raw),
+                      sum(v[2] for v in raw)), 1.0 / max(count, 1))
+        net = [sub(v, mean) for v in raw]
+        rms = math.sqrt(sum(dot(v, v) for v in net) / max(count, 1))
+        factor = sigma / rms if rms > 1e-12 else 0.0
+        return [scale(v, factor) for v in net]
+
     def _collide(self, a, b, tca):
         self.log("COLLISION", f"{a.name} and {b.name} collide", tca)
         made = 0
         for parent in (a, b):
             r, v = parent.orbit.state(tca)
             parent.alive = False
-            for k in range(self.debris_per_object):
-                kick = tuple(self.rng.gauss(0, 0.15) for _ in range(3))
+            kicks = self._ejecta(self.debris_per_object, 0.15)
+            for k, kick in enumerate(kicks):
                 try:
                     orbit = Orbit.from_state(r, add(v, kick), tca)
                 except ValueError:
