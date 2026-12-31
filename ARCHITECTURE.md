@@ -203,9 +203,10 @@ parent window at the same origin, and replies to that origin rather than `"*"`.
 ## 7. Known open issues
 
 Reported during the Phase 1 physics audit and the Phase 3 structure review.
-Every engine issue from that audit except S1 was fixed in the physics pass
-(see "Fixed" below); the rest stay listed so nobody re-discovers them, and so
-any of them can be cited as a deliberate limitation instead of a surprise.
+Every issue from that audit, including S1, was fixed in the physics and
+satellite passes (see "Fixed" below). The list stays so nobody re-discovers
+them, and so any of them can be cited as a deliberate limitation instead of a
+surprise.
 
 Where a mechanism is described as heuristic, see the fidelity table in the
 Phase 1 pull request for the classification of every physics, combat and sensor
@@ -226,12 +227,12 @@ mechanism (physics-based / reduced-order / heuristic).
 | F9 | Debris fragments got independent random kicks, so the cloud carried momentum the collision never gave it. | Ejecta directions have their mean removed and are rescaled, so the fragments carry no net momentum and the requested RMS spread. |
 | F10 | Template de-duplication only compared keys, so a third identical unit minted `mig-29-3` and the payload grew with every duplicate. | A template with identical content is reused wherever it already exists. |
 | F11 | `Simulation.history` grew every step for every platform and the run path never read it. | Recording is behind `Simulation.record_history`; `run_scenario.py` turns it off. `render.py` (the plotting module) still gets it by default. |
+| S1 | The editor wrote satellites to the top level of an air-ground scenario, but the engine read only `space.satellites`, so editor satellites never flew over, scanned or reported. The overhead model also raised `KeyError: 'origin'` when the block had no origin. | `scenario.overhead_spec()` merges a top-level `satellites` list into `space.satellites` by name and validates `space.origin` with a clear error. The editor now writes `space: {origin, satellites}`, keeping a loaded origin, and satellites created from one preset get their own plane and phase (`spreadOrbit()`). |
 
 ### Still open
 
-| ID | Issue | Effect |
-| --- | --- | --- |
-| S1 | The editor writes satellites to the top level of an air-ground scenario (`satellites`, `stations`), but the engine reads them from `space.satellites` (`scenario.py` -> `Overhead(data["space"], sim)` -> `overhead.py`). | Satellites added in the UI are not seen by the engine: they do not fly over, scan, or report. A scenario file that already carries a `space` block keeps working (the block survives the merge), but the editor's satellite list is not written into it. The overhead path also requires `space.origin`; without it `overhead.py` raises `KeyError: 'origin'`. |
+Nothing from the Phase 1 audit. New issues found since are listed here as they
+are found.
 
 ### How to use this list
 

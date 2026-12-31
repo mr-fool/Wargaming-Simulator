@@ -9,6 +9,7 @@ import {
   createSpaceObjectFromPreset,
   createStationFromPreset,
   spawnPoint,
+  spreadOrbit,
 } from "../../src/lib/assetFactory.js";
 import type { Preset } from "../../src/lib/types.js";
 
@@ -108,14 +109,38 @@ test("editing a new unit's template does not mutate the preset", () => {
 });
 
 test("a new satellite takes the preset orbit and a numbered name", () => {
-  const obj = createSpaceObjectFromPreset("leo-sat", SAT, { existingCount: 4, newId });
-  assert.equal(obj.name, "Sat-5");
+  const obj = createSpaceObjectFromPreset("leo-sat", SAT, { existingCount: 0, newId });
+  assert.equal(obj.name, "Sat-1");
   assert.deepEqual(obj.orbit, { alt_km: 550, inc_deg: 97, raan_deg: 0, u_deg: 0 });
   assert.equal(obj.dv_kms, 0.2);
   assert.equal(obj.avoid, false);
   assert.equal(obj.signature, 1);
   assert.deepEqual(obj.sequence, []);
   assert.equal(obj.sensors.length, 1);
+});
+
+test("satellites added from one preset get different planes and phases", () => {
+  const orbits = [0, 1, 2, 3].map(
+    (i) => createSpaceObjectFromPreset("leo-sat", SAT, { existingCount: i, newId }).orbit,
+  );
+  const keys = orbits.map((o) => `${o.raan_deg}/${o.u_deg}`);
+  assert.equal(new Set(keys).size, 4, `orbits must differ, got ${keys.join(", ")}`);
+  assert.deepEqual(orbits[0], SAT.template.orbit, "the first keeps the preset orbit");
+  for (const o of orbits) {
+    assert.equal(o.alt_km, 550);
+    assert.equal(o.inc_deg, 97);
+    assert.ok((o.raan_deg as number) >= 0 && (o.raan_deg as number) < 360);
+    assert.ok((o.u_deg as number) >= 0 && (o.u_deg as number) < 360);
+  }
+});
+
+test("spreadOrbit is deterministic and leaves index 0 alone", () => {
+  const orbit = { alt_km: 700, inc_deg: 60, raan_deg: 10, u_deg: 20 };
+  assert.deepEqual(spreadOrbit(orbit, 0), orbit);
+  assert.deepEqual(spreadOrbit(orbit, 3), spreadOrbit(orbit, 3));
+  assert.notDeepEqual(spreadOrbit(orbit, 3), orbit);
+  const wrapped = spreadOrbit({ alt_km: 700, raan_deg: 350, u_deg: 0 }, 2);
+  assert.ok((wrapped.raan_deg as number) < 360);
 });
 
 test("a preset without orbit defaults to an 800 km LEO", () => {

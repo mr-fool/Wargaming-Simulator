@@ -27,7 +27,10 @@ KM_PER_DEG = 111.2
 class Overhead(Observer):
     def __init__(self, spec, sim):
         super().__init__()
-        self.lat0, self.lon0 = spec["origin"]["lat"], spec["origin"]["lon"]
+        origin = spec.get("origin")
+        if not isinstance(origin, dict) or "lat" not in origin or "lon" not in origin:
+            raise ValueError("overhead: 'origin' with 'lat' and 'lon' is required")
+        self.lat0, self.lon0 = float(origin["lat"]), float(origin["lon"])
         self.sats = []
         for s in spec.get("satellites", []):
             o = s["orbit"]

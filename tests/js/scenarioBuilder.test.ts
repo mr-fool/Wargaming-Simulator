@@ -78,6 +78,12 @@ function airUnit(overrides: Partial<AirUnitEntry> = {}): AirUnitEntry {
   };
 }
 
+/** The overhead satellite list the builder now writes under `space`. */
+function overheadSatellites(): Record<string, any>[] {
+  const space = buildCurrentScenario().space as Record<string, any> | undefined;
+  return (space?.satellites as Record<string, any>[]) ?? [];
+}
+
 function spaceObject(overrides: Partial<SpaceObjectEntry> = {}): SpaceObjectEntry {
   return {
     id: "obj1",
@@ -356,7 +362,7 @@ test("editor satellites become overhead satellites with a default pass time", ()
       spaceObject({ id: "b", name: "Beacon", orbit: { alt_km: 1200, inc_deg: 55 } }),
     ],
   });
-  const satellites = buildCurrentScenario().satellites as Record<string, any>[];
+  const satellites = overheadSatellites();
 
   assert.equal(satellites.length, 2);
   assert.deepEqual(satellites[0].orbit, { alt_km: 700, inc_deg: 60, pass_at_s: 300 });
@@ -374,7 +380,7 @@ test("a satellite sensor in the loaded spec overrides the derived sensor", () =>
     domain: "air-ground",
     spaceObjects: [spaceObject({ spec: { sensor: { min_elev_deg: 40, p_detect: 0.9 } } })],
   });
-  const satellites = buildCurrentScenario().satellites as Record<string, any>[];
+  const satellites = overheadSatellites();
 
   assert.equal(satellites[0].sensor.min_elev_deg, 40);
   assert.equal(satellites[0].sensor.p_detect, 0.9);
@@ -389,7 +395,7 @@ test("satellites whose orbit only makes sense in space are left out", () => {
       spaceObject({ id: "b", name: "Keeps" }),
     ],
   });
-  const satellites = buildCurrentScenario().satellites as Record<string, any>[];
+  const satellites = overheadSatellites();
 
   assert.deepEqual(
     satellites.map((s) => s.name),
@@ -402,7 +408,7 @@ test("an element-set orbit is converted to an altitude for the overhead model", 
     domain: "air-ground",
     spaceObjects: [spaceObject({ orbit: { a_km: 7178.137, inc_deg: 53 } })],
   });
-  const orbit = (buildCurrentScenario().satellites as Record<string, any>[])[0].orbit;
+  const orbit = overheadSatellites()[0].orbit;
 
   assert.ok(Math.abs(orbit.alt_km - 800) < 1e-6, `alt_km was ${orbit.alt_km}`);
   assert.equal(orbit.inc_deg, 53);
@@ -437,6 +443,42 @@ test("a loaded air-ground scenario keeps its extra keys and its own satellites",
   );
 });
 
+test("editor satellites are written under space with a map origin", () => {
+  resetStore({
+    domain: "air-ground",
+    spaceObjects: [spaceObject({ id: "a", name: "Argus" })],
+  });
+  const scenario = buildCurrentScenario();
+  const space = scenario.space as Record<string, any>;
+
+  assert.deepEqual(space.origin, { lat: 35, lon: 45 });
+  assert.deepEqual(space.satellites.map((s: any) => s.name), ["Argus"]);
+  assert.equal("satellites" in scenario, false, "one list, under space");
+});
+
+test("a loaded space origin wins over the editor default", () => {
+  resetStore({
+    domain: "air-ground",
+    baseScenario: {
+      domain: "air-ground",
+      name: "Border Patrol",
+      templates: {},
+      platforms: [],
+      space: { origin: { lat: -12.5, lon: 130.8 } },
+    },
+    spaceObjects: [spaceObject({ name: "Argus" })],
+  });
+  const space = buildCurrentScenario().space as Record<string, any>;
+
+  assert.deepEqual(space.origin, { lat: -12.5, lon: 130.8 });
+  assert.equal(space.satellites.length, 1);
+});
+
+test("a scenario without satellites gets no space block", () => {
+  resetStore({ domain: "air-ground", spaceObjects: [] });
+  assert.equal(buildCurrentScenario().space, undefined);
+});
+
 test("the editor's satellites replace the loaded ones", () => {
   resetStore({
     domain: "air-ground",
@@ -449,7 +491,7 @@ test("the editor's satellites replace the loaded ones", () => {
     },
     spaceObjects: [spaceObject({ name: "FromEditor" })],
   });
-  const satellites = buildCurrentScenario().satellites as Record<string, any>[];
+  const satellites = overheadSatellites();
 
   assert.deepEqual(
     satellites.map((s) => s.name),

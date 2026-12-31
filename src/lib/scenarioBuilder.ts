@@ -14,6 +14,13 @@ function clone<T>(v: T): T {
 }
 
 /**
+ * Where the battle map sits on the Earth for the overhead satellite model.
+ * A loaded scenario's `space.origin` wins; this is the same default the
+ * bundled `overwatch` scenario uses.
+ */
+export const OVERHEAD_ORIGIN = { lat: 35, lon: 45 };
+
+/**
  * Default overhead pass time for a satellite at a given index.
  * Exported because Editor.tsx uses it when adding/verifying satellites.
  */
@@ -321,7 +328,6 @@ function buildAirGroundScenario(): Record<string, unknown> {
         world: { width: 300, height: 200 },
         templates: {},
         platforms: [],
-        satellites: [],
         stations: [],
       };
 
@@ -380,12 +386,18 @@ function buildAirGroundScenario(): Record<string, unknown> {
     return platform;
   });
 
+  // Satellites live under `space`, which is where the engine reads them
+  // (`scenario.overhead_spec()`), so an editor satellite actually flies over
+  // the battle. A loaded file may still carry the older top-level list.
+  const baseSpace = (base.space as Record<string, unknown>) ?? {};
   let satellites: Record<string, unknown>[];
 
   if (state.spaceObjects.length > 0) {
     satellites = state.spaceObjects
       .map((obj, idx) => overheadSatellite(obj, idx))
       .filter((s): s is Record<string, unknown> => s !== null);
+  } else if (Array.isArray(baseSpace.satellites)) {
+    satellites = clone(baseSpace.satellites as Record<string, unknown>[]);
   } else if (Array.isArray(base.satellites)) {
     satellites = clone(base.satellites as Record<string, unknown>[]);
   } else {
@@ -451,7 +463,13 @@ function buildAirGroundScenario(): Record<string, unknown> {
     },
     templates,
     platforms,
-    satellites,
+    space: satellites.length > 0
+      ? {
+          ...baseSpace,
+          origin: (baseSpace.origin as Record<string, unknown>) ?? OVERHEAD_ORIGIN,
+          satellites,
+        }
+      : base.space,
     stations,
   };
 }

@@ -248,18 +248,9 @@ Source: `Orbit.from_spec()` and `_object()` in `mini-services/minisim-api/minisi
 |---|---|---|---|---|
 | Passes over the battle at | `orbit.pass_at_s` | s | 300 × the satellite's position in the list (5 min, 10 min, …) | Puts the satellite on an orbit that passes over the centre of the map at this time. Altitude and inclination are used; RAAN and anomaly are not. |
 
-While the satellite is at least the payload's minimum elevation above an enemy **ground** unit (default 30° without a payload), it can detect it each 10-second scan with the sensor's detection probability (default 0.8). Each detection is passed to every friendly unit that has comms. Satellites do not detect aircraft, and mission steps are not used in a battle. A satellite whose inclination is lower than the map's latitude (35° by default) cannot pass directly overhead; it is placed at the furthest point north (or south) its orbit reaches, at the map's longitude, at the pass time (`fit_overhead_orbits()` in `run_scenario.py`). A geostationary satellite (altitude 35786 km, inclination 0) then stays in view the whole time, about 49° above the horizon; a low-orbit satellite with a small inclination may only just come into view, or not at all. The map centre is placed at latitude 35, longitude 45 unless the scenario file sets `space.origin`.
+While the satellite is at least the payload's minimum elevation above an enemy **ground** unit (default 30° without a payload), it can detect it each 10-second scan with the sensor's detection probability (default 0.8). Each detection is passed to the friendly units that are within their own `comms_km` of the point under the satellite - the downlink - and to nobody else. Satellites do not detect aircraft, and mission steps are not used in a battle. A satellite whose inclination is lower than the map's latitude (35° by default) cannot pass directly overhead; it is placed at the furthest point north (or south) its orbit reaches, at the map's longitude, at the pass time (`fit_overhead_orbits()` in `run_scenario.py`). A geostationary satellite (altitude 35786 km, inclination 0) then stays in view the whole time, about 49° above the horizon; a low-orbit satellite with a small inclination may only just come into view, or not at all. The map centre is placed at `space.origin`. The editor writes latitude 35, longitude 45 (`OVERHEAD_ORIGIN` in `src/lib/scenarioBuilder.ts`); a loaded scenario's own `space.origin` wins. Satellites are written under `space.satellites`, and a top-level `satellites` list (the older editor shape) is merged into it by name (`overhead_spec()` in `scenario.py`). A scenario with satellites but no valid `space.origin` is rejected with a message instead of raising `KeyError`.
 
 Time for one orbit: 400 km ≈ 93 min, 800 km ≈ 101 min, 1200 km ≈ 109 min, 35786 km ≈ 24 h.
-
-> **Known issue (S1).** The editor writes satellites to the top level of an
-> air-ground scenario (`satellites`), while the engine reads them from
-> `space.satellites` (`scenario.py` -> `overhead.py`). A satellite added in the
-> editor therefore does not fly over, scan, or report. A scenario file that
-> already contains a `space` block works, because the block is preserved and
-> `space.origin` is what places the map on the Earth. Do not "fix" this by
-> editing the engine: it changes run output. See
-> [ARCHITECTURE.md §7](ARCHITECTURE.md#7-known-open-issues).
 
 ### 4.4 Satellite mission steps
 

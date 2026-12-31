@@ -147,6 +147,48 @@ def test_verify_mission_rejects_an_unknown_object():
     assert "is not in the scenario" in excinfo.value.stderr
 
 
+# --- S1: satellites written at the top level reach the overhead model --------
+
+def _satellite_scenario(with_origin=True) -> dict:
+    scenario = _harness.bundled_scenario("border_patrol")
+    scenario.pop("space", None)
+    scenario["satellites"] = [{
+        "name": "Argus", "side": "blue",
+        "orbit": {"alt_km": 700, "inc_deg": 60, "pass_at_s": 600},
+        "sensor": {"min_elev_deg": 40, "domains": ["ground"],
+                   "p_detect": 0.7, "scan_s": 10},
+    }]
+    if with_origin:
+        scenario["space"] = {"origin": {"lat": 35.0, "lon": 45.0}}
+    return scenario
+
+
+def test_top_level_satellites_fly_over_an_air_ground_scenario():
+    """The editor writes `satellites` at the top level; the engine used to read
+    only `space.satellites`, so an editor satellite never did anything."""
+    result = _harness.run_script("run_scenario.py",
+                                 {"scenario": _satellite_scenario(), "seed": 7})
+    events = result["replay"]["events"]
+    assert [e for e in events if e[1] == "PASS"], "the satellite never came into view"
+    assert [e for e in events if "satellite Argus detects" in e[2]],         "the satellite never reported a detection"
+    assert result["replay"]["space"]["satellites"][0]["name"] == "Argus"
+
+
+def test_satellites_without_a_map_origin_are_rejected_with_a_message():
+    scenario = _satellite_scenario(with_origin=False)
+    with pytest.raises(_harness.ScriptFailure) as excinfo:
+        _harness.run_script("run_scenario.py", {"scenario": scenario, "seed": 7})
+    assert 'space.origin' in excinfo.value.stderr
+    assert "KeyError" not in excinfo.value.stderr
+
+
+def test_a_satellite_listed_twice_is_merged_by_name():
+    scenario = _satellite_scenario()
+    scenario["space"]["satellites"] = [dict(scenario["satellites"][0])]
+    result = _harness.run_script("run_scenario.py", {"scenario": scenario, "seed": 7})
+    assert len(result["replay"]["space"]["satellites"]) == 1
+
+
 def test_run_output_is_one_json_object(bundled_runs):
     """The backend parses stdout with JSON.parse, so a run must print exactly
     one JSON object and nothing else."""
