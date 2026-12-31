@@ -2,8 +2,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('electronAPI', {
-  isElectron: true,
-
   // Model path
   selectModelFile: () => ipcRenderer.invoke('select-model-file'),
   getModelPath: () => ipcRenderer.invoke('get-model-path'),

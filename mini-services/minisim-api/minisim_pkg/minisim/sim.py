@@ -80,8 +80,13 @@ class Weapon:
     def __post_init__(self):
         if self.capacity < 0:
             self.capacity = self.ammo
+        # A round with no speed cannot fly: fire() and the guidance both divide
+        # by it. The API schema refuses it; this keeps a plug-in or a scenario
+        # file from turning the run into a ZeroDivisionError.
+        if not self.speed_kms > 0:
+            self.speed_kms = 1.0
         if self.ttl_s <= 0:
-            self.ttl_s = TTL_FACTOR * self.range_km / max(self.speed_kms, 1e-6)
+            self.ttl_s = TTL_FACTOR * self.range_km / self.speed_kms
 
 
 @dataclass
@@ -449,11 +454,14 @@ class Simulation:
                 m.pos = (m.pos[0] + (m.aim[0] - m.pos[0]) * f,
                          m.pos[1] + (m.aim[1] - m.pos[1]) * f,
                          m.pos[2] + (m.aim[2] - m.pos[2]) * f)
-            if dist(m.pos, target.pos) <= m.kill_km:
-                self._detonate(m, target)
-            elif m.flown(self.time + self.dt) > m.ttl_s:
+            # Burnout is checked first and is inclusive: a round that has used
+            # its whole motor time is out of energy, even if it happens to be
+            # inside the fuse radius in the same step.
+            if m.flown(self.time + self.dt) >= m.ttl_s:
                 self._expire(m, target, "runs out of energy before reaching "
                              f"{target.name}")
+            elif dist(m.pos, target.pos) <= m.kill_km:
+                self._detonate(m, target)
             else:
                 flying.append(m)
         self.missiles = flying

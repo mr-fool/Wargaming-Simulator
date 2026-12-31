@@ -60,13 +60,19 @@ export function validateAirGround(c: Checker, scenario: Obj, path: string): void
   // Overhead satellites (optional block on an air-ground scenario).
   const space = c.optionalObject(scenario.space, `${path}.space`);
   let satellites = 0;
+  // `originOk` means a complete, valid origin was supplied: both fields
+  // present, finite and in range. An origin object on its own proves nothing.
   let originOk = false;
+  let hasOrigin = false;
   if (space) {
     const origin = c.optionalObject(space.origin, `${path}.space.origin`);
     if (origin) {
-      c.number(origin, "lat", `${path}.space.origin`, { min: -90, max: 90 });
-      c.number(origin, "lon", `${path}.space.origin`, { min: -180, max: 180 });
-      originOk = true;
+      hasOrigin = true;
+      const lat = c.requiredNumber(origin, "lat", `${path}.space.origin`,
+        { min: -90, max: 90 });
+      const lon = c.requiredNumber(origin, "lon", `${path}.space.origin`,
+        { min: -180, max: 180 });
+      originOk = lat !== undefined && lon !== undefined;
     }
     const sats = c.array(space.satellites, `${path}.space.satellites`, LIMITS.maxSpaceObjects, false);
     sats?.forEach((entry, i) => validateOverheadSatellite(c, entry, `${path}.space.satellites[${i}]`));
@@ -82,7 +88,9 @@ export function validateAirGround(c: Checker, scenario: Obj, path: string): void
 
   // Satellites need the map placed on the Earth, so a scenario that flies any
   // is rejected here with a field path instead of failing inside the engine.
-  if (satellites > 0 && !originOk) {
+  // When an origin object exists, its own field errors say what is wrong; this
+  // only covers the case where there is no origin at all.
+  if (satellites > 0 && !originOk && !hasOrigin) {
     c.add(`${path}.space.origin`, "missing",
       "is required when the scenario has satellites (it places the map on the Earth)");
   }

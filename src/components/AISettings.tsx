@@ -11,7 +11,6 @@ type LlamaStatus = {
 declare global {
   interface Window {
     electronAPI?: {
-      isElectron: boolean;
       selectModelFile: () => Promise<string | null>;
       getModelPath: () => Promise<string | null>;
       setModelPath: (modelPath: string) => Promise<boolean>;

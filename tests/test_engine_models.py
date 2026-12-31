@@ -163,6 +163,53 @@ def test_a_round_that_runs_out_of_energy_misses():
                for _, kind, text, _ in sim.events if kind == "MISS")
 
 
+def test_a_weapon_with_no_speed_still_flies_instead_of_dividing_by_zero():
+    """The API schema refuses speed_kms <= 0, but a plug-in can build a Weapon
+    directly, and the time of flight and the guidance both divide by it."""
+    sim, shooter, target = _missile_scenario(
+        weapon=Weapon(pk=1.0, damage=1.0, range_km=40.0, speed_kms=0.0))
+    weapon = shooter.weapons[0]
+    assert weapon.speed_kms > 0, "a zero speed must be replaced by a usable one"
+    assert weapon.ttl_s > 0
+    shot = sim.fire(shooter, weapon, _track("Target", pos=target.pos))
+    assert shot is not None
+    for _ in range(200):
+        sim.step()
+        if not target.alive:
+            break
+    assert not target.alive
+
+
+def test_a_round_that_uses_its_whole_motor_time_expires_before_the_fuse():
+    """At exactly ttl the round has no energy left, even if it arrives in the
+    same step: burnout is checked first and is inclusive."""
+    # 2 km away, 1 km/s, 2 s steps: the round covers the whole gap in one step.
+    sim, shooter, target = _missile_scenario(
+        weapon=Weapon(pk=1.0, damage=1.0, range_km=40.0, speed_kms=1.0, ttl_s=2.0),
+        target_pos=(52.0, 50.0),
+    )
+    sim.fire(shooter, shooter.weapons[0], _track("Target", pos=target.pos))
+    sim.step()
+    assert target.alive, "a round with no motor time left must not detonate"
+    assert sim.missiles == []
+    assert sim.shots[-1]["result"] == "miss"
+    assert any("runs out of energy" in text
+               for _, kind, text, _ in sim.events if kind == "MISS")
+
+
+def test_a_round_with_motor_time_to_spare_still_detonates():
+    """The same geometry with a little more motor time is a hit, so the test
+    above is about the boundary and not about the round being unable to fly."""
+    sim, shooter, target = _missile_scenario(
+        weapon=Weapon(pk=1.0, damage=1.0, range_km=40.0, speed_kms=1.0, ttl_s=2.5),
+        target_pos=(52.0, 50.0),
+    )
+    sim.fire(shooter, shooter.weapons[0], _track("Target", pos=target.pos))
+    sim.step()
+    assert not target.alive
+    assert sim.shots[-1]["result"] == "kill"
+
+
 def test_a_round_whose_target_dies_first_is_reported_as_a_miss():
     sim, shooter, target = _missile_scenario()
     sim.fire(shooter, shooter.weapons[0], _track("Target", pos=target.pos))
