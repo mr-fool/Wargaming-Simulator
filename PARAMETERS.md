@@ -26,12 +26,11 @@ The guiding rule is simple: document only what the current implementation define
 | Scope | Environment of the backend process (also passed through by `npm run desktop`) |
 | Defined in | `mini-services/minisim-api/config.ts`, constant `PYTHON_BIN`; same rule in `electron/main.cjs`, `startBackend()` |
 
-PowerShell example:
+PowerShell example, before starting the desktop app:
 
 ```powershell
 $env:PYTHON_BIN = "py"
-cd mini-services/minisim-api
-npm run dev
+npm run desktop
 ```
 
 If the variable is not set, the backend uses `python` on Windows and `python3` on other platforms. The value is not validated; if it cannot be started, the run request fails and the error is returned to the frontend.
@@ -158,7 +157,7 @@ This section explains every field in the editor: what it does, its key and unit 
 
 Defaults: `Simulation.__init__` in `sim.py`; blank-scenario values in `src/app/page.tsx` (`newScenario`). These settings are taken from the loaded scenario and are not shown in the editor.
 
-**How a run ends (air/ground):** the run stops as soon as only one side has units with weapons left (that side wins), or neither does (draw). At `end_time`, the side with fewer losses wins. Source: `Simulation.winner()` in `sim.py`.
+**How a run ends (air/ground):** a side wins when every armed unit of an opponent that *had* armed units is destroyed. When only one side ever fielded armed units there is no attrition victory to win, so the run plays out to `end_time` and the side with fewer losses wins (a tie is a draw). Source: `Simulation.winner()` in `sim.py`.
 
 ### 4.2 Air and ground units
 
@@ -203,10 +202,22 @@ Source: `Platform.__init__`, `Sensor` and `Weapon` in `mini-services/minisim-api
 | Hit probability | `pk` | 0–1 | 0.5 | 0.45–0.7 | Chance one shot hits. |
 | Ammo | `ammo` | shots | 4 | 2–6 | Shots carried. A unit with no ammo returns home. |
 | Damage | `damage` | hit points | 1 | 1 (air-to-air) · 2 (air-to-ground) | HP removed by a hit. |
-| *(file only)* Weapon speed | `speed_kms` | km/s | 1.0 | — | Sets time of flight (`distance ÷ speed`). |
+| *(file only)* Weapon speed | `speed_kms` | km/s | 1.0 | air-to-air 1.0 · air-to-ground 0.3 | Speed of the round in flight. Must be greater than 0: the time of flight and the guidance both divide by it. |
+| *(file only)* Minimum range | `min_range_km` | km | 0 | — | A round cannot be launched closer than this. |
+| *(file only)* Fuse radius | `kill_km` | km | 0.25 | — | The round counts as arriving when it is this close to the target. |
+| *(file only)* Motor time | `ttl_s` | s | 2 × range ÷ speed | — | How long the round can fly. Once it has flown this long it is out of energy and misses, even if it arrives in the same step. |
 | *(file only)* Reload | `reload_s` | s | 10 | — | Time between shots. |
 
-A weapon fires only at targets detected in the last 10 seconds (`FRESH_S` in `behaviors.py`).
+A weapon fires only at targets detected in the last 10 seconds (`FRESH_S` in `behaviors.py`), and only inside its launch envelope: `min_range_km ≤ distance ≤ range_km`, target alive, ammo left, reload finished (`Simulation.fire()`).
+
+**How a shot resolves.** The round is a missile in flight, not an instant roll:
+
+1. **Launch.** It leaves the shooter's position and is recorded in `sim.shots` with a predicted arrival time.
+2. **Guidance.** Every step it re-aims at the target's *predicted* position after the round's own time of flight (two refinement passes, `Simulation._lead_point()`), so a crossing target is led rather than chased to where it was seen.
+3. **Arrival.** When it comes within `kill_km` of the live target, `pk` is rolled once and `damage` is applied.
+4. **Failure modes.** A round whose target is destroyed first, or that has used its whole motor time (`ttl_s`, the target outran it), is logged as a `MISS` and never rolls `pk`. Burnout is checked before the fuse, so a round with no motor time left does not detonate.
+
+Consequences worth knowing: flight time is real (a 25 km air-to-ground shot at 0.3 km/s takes ~83 s), a unit waits for its round to land before firing at the same target again, and a fast target can outrun a slow round. Lethality itself (`pk`, `damage`) is still a parametric model, not a computed probability of kill.
 
 **How the values interact**
 
@@ -237,18 +248,9 @@ Source: `Orbit.from_spec()` and `_object()` in `mini-services/minisim-api/minisi
 |---|---|---|---|---|
 | Passes over the battle at | `orbit.pass_at_s` | s | 300 × the satellite's position in the list (5 min, 10 min, …) | Puts the satellite on an orbit that passes over the centre of the map at this time. Altitude and inclination are used; RAAN and anomaly are not. |
 
-While the satellite is at least the payload's minimum elevation above an enemy **ground** unit (default 30° without a payload), it can detect it each 10-second scan with the sensor's detection probability (default 0.8). Each detection is passed to every friendly unit that has comms. Satellites do not detect aircraft, and mission steps are not used in a battle. A satellite whose inclination is lower than the map's latitude (35° by default) cannot pass directly overhead; it is placed at the furthest point north (or south) its orbit reaches, at the map's longitude, at the pass time (`fit_overhead_orbits()` in `run_scenario.py`). A geostationary satellite (altitude 35786 km, inclination 0) then stays in view the whole time, about 49° above the horizon; a low-orbit satellite with a small inclination may only just come into view, or not at all. The map centre is placed at latitude 35, longitude 45 unless the scenario file sets `space.origin`.
+While the satellite is at least the payload's minimum elevation above an enemy **ground** unit (default 30° without a payload), it can detect it each 10-second scan with the sensor's detection probability (default 0.8). Each detection is passed to the friendly units that are within their own `comms_km` of the point under the satellite - the downlink - and to nobody else. Satellites do not detect aircraft, and mission steps are not used in a battle. A satellite whose inclination is lower than the map's latitude (35° by default) cannot pass directly overhead; it is placed at the furthest point north (or south) its orbit reaches, at the map's longitude, at the pass time (`fit_overhead_orbits()` in `run_scenario.py`). A geostationary satellite (altitude 35786 km, inclination 0) then stays in view the whole time, about 49° above the horizon; a low-orbit satellite with a small inclination may only just come into view, or not at all. The map centre is placed at `space.origin`. The editor writes latitude 35, longitude 45 (`OVERHEAD_ORIGIN` in `src/lib/scenarioBuilder.ts`); a loaded scenario's own `space.origin` wins. Satellites are written under `space.satellites`, and a top-level `satellites` list (the older editor shape) is merged into it by name (`overhead_spec()` in `scenario.py`). A scenario with satellites but no valid `space.origin` is rejected with a message instead of raising `KeyError`.
 
 Time for one orbit: 400 km ≈ 93 min, 800 km ≈ 101 min, 1200 km ≈ 109 min, 35786 km ≈ 24 h.
-
-> **Known issue (S1).** The editor writes satellites to the top level of an
-> air-ground scenario (`satellites`), while the engine reads them from
-> `space.satellites` (`scenario.py` -> `overhead.py`). A satellite added in the
-> editor therefore does not fly over, scan, or report. A scenario file that
-> already contains a `space` block works, because the block is preserved and
-> `space.origin` is what places the map on the Earth. Do not "fix" this by
-> editing the engine: it changes run output. See
-> [ARCHITECTURE.md §7](ARCHITECTURE.md#7-known-open-issues).
 
 ### 4.4 Satellite mission steps
 

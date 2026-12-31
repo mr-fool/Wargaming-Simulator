@@ -45,11 +45,20 @@ function validateWeapon(c: Checker, value: unknown, path: string): void {
   if (!w) return;
   c.text(w, "name", path, { max: LIMITS.maxTextLength });
   c.number(w, "range_km", path, { min: 0, max: 100_000 });
-  c.number(w, "speed_kms", path, { min: 0, max: 100 });
   c.number(w, "pk", path, { min: 0, max: 1 });
   c.number(w, "damage", path, { min: 0, max: 1000 });
   c.number(w, "ammo", path, { min: 0, max: 10_000, integer: true });
   c.number(w, "reload_s", path, { min: 0, max: 7 * 24 * 3600 });
+  c.number(w, "min_range_km", path, { min: 0, max: 100_000 });
+  c.number(w, "kill_km", path, { min: 0, max: 100_000 });
+  c.number(w, "ttl_s", path, { min: 0, max: 7 * 24 * 3600 });
+  // The round is flown at this speed, and both the time of flight and the
+  // guidance divide by it, so zero is as invalid as a negative value.
+  const speed = c.number(w, "speed_kms", path, { max: 100 });
+  if (speed !== undefined && speed <= 0) {
+    c.add(`${path}.speed_kms`, "out_of_range",
+      `must be greater than 0 (got ${speed})`);
+  }
   const domains = c.array(w.domains, `${path}.domains`, 4, false);
   domains?.forEach((d, i) => {
     if (d !== "air" && d !== "ground") {

@@ -1,7 +1,8 @@
-// API client: how the web page talks to the backend (mini-services/minisim-api).
+// API client: how the renderer talks to the backend (mini-services/minisim-api).
 //
-// The backend listens on http://localhost:3031. To point the page somewhere
-// else, set NEXT_PUBLIC_API_BASE (for example in a .env.local file).
+// The desktop shell starts the backend on http://localhost:3031 and passes
+// NEXT_PUBLIC_API_BASE to the Next.js child process, so this module never has
+// to guess where the backend lives.
 import type {
   Catalogue,
   Preset,
@@ -13,7 +14,8 @@ import type {
 const BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3031";
 
 const UNREACHABLE =
-  `Cannot reach the backend at ${BASE}. Start it with: cd mini-services/minisim-api && npm run dev`;
+  `Cannot reach the backend at ${BASE}. The desktop app starts it automatically; ` +
+  `restart the app if this persists.`;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;

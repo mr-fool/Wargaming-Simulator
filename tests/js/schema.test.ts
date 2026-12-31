@@ -81,6 +81,82 @@ test("every bundled scenario validates and is not modified", () => {
   }
 });
 
+test("satellites without a map origin are rejected with a field path", () => {
+  const satellite = {
+    name: "Argus",
+    side: "blue",
+    orbit: { alt_km: 700, inc_deg: 60, pass_at_s: 600 },
+    sensor: { min_elev_deg: 15 },
+  };
+  // Top-level list, as the older editor wrote it: no `space` block at all.
+  const topLevel = { ...baseAirGround(), satellites: [satellite] };
+  expectIssues(validateRunRequest({ scenario: topLevel, seed: 7 }), ["scenario.space.origin"]);
+
+  // A `space` block without an origin is refused the same way.
+  const noOrigin = { ...baseAirGround(), space: { satellites: [satellite] } };
+  expectIssues(validateRunRequest({ scenario: noOrigin, seed: 7 }), ["scenario.space.origin"]);
+
+  // With an origin both shapes validate.
+  for (const scenario of [
+    { ...baseAirGround(), space: { origin: { lat: 35, lon: 45 }, satellites: [satellite] } },
+    { ...baseAirGround(), satellites: [satellite], space: { origin: { lat: 35, lon: 45 } } },
+  ]) {
+    const result = validateRunRequest({ scenario, seed: 7 });
+    assert.equal(result.ok, true, JSON.stringify((result as any).issues));
+  }
+});
+
+test("an origin needs both coordinates, finite and in range", () => {
+  const satellite = {
+    name: "Argus",
+    side: "blue",
+    orbit: { alt_km: 700, inc_deg: 60, pass_at_s: 600 },
+    sensor: { min_elev_deg: 15 },
+  };
+  const withOrigin = (origin: unknown) => ({
+    ...baseAirGround(),
+    space: { origin, satellites: [satellite] },
+  });
+
+  // Missing longitude: the object alone must not count as a usable origin.
+  expectIssues(validateRunRequest({ scenario: withOrigin({ lat: 35 }) }), [
+    "scenario.space.origin.lon",
+  ]);
+  expectIssues(validateRunRequest({ scenario: withOrigin({ lon: 45 }) }), [
+    "scenario.space.origin.lat",
+  ]);
+  expectIssues(validateRunRequest({ scenario: withOrigin({}) }), [
+    "scenario.space.origin.lat",
+    "scenario.space.origin.lon",
+  ]);
+
+  // Out of range and non-finite values are refused at the field.
+  expectIssues(validateRunRequest({ scenario: withOrigin({ lat: 91, lon: 45 }) }), [
+    "scenario.space.origin.lat",
+  ]);
+  expectIssues(validateRunRequest({ scenario: withOrigin({ lat: 35, lon: -181 }) }), [
+    "scenario.space.origin.lon",
+  ]);
+  expectIssues(validateRunRequest({ scenario: withOrigin({ lat: "35", lon: 45 }) }), [
+    "scenario.space.origin.lat",
+  ]);
+
+  // A valid origin still validates, in either satellite shape.
+  for (const scenario of [
+    withOrigin({ lat: 35, lon: 45 }),
+    { ...baseAirGround(), satellites: [satellite], space: { origin: { lat: -12.5, lon: 130.8 } } },
+  ]) {
+    const result = validateRunRequest({ scenario });
+    assert.equal(result.ok, true, JSON.stringify((result as any).issues));
+  }
+});
+
+test("an origin without satellites is still allowed", () => {
+  const scenario = { ...baseAirGround(), space: { origin: { lat: 35, lon: 45 } } };
+  const result = validateRunRequest({ scenario, seed: 7 });
+  assert.equal(result.ok, true, JSON.stringify((result as any).issues));
+});
+
 test("the empty-space starter payload validates", () => {
   const payload = {
     domain: "space",
@@ -304,6 +380,43 @@ test("sensors and weapons are validated inside templates", () => {
     "scenario.templates.fighter.sensors[0].p_detect",
     "scenario.templates.fighter.weapons[0].ammo",
   ]);
+});
+
+test("a weapon needs a positive speed and non-negative motor fields", () => {
+  for (const speed_kms of [0, -1]) {
+    const scenario = baseAirGround();
+    scenario.templates = {
+      fighter: { kind: "fighter", domain: "air", weapons: [{ name: "aam", speed_kms }] },
+    };
+    expectIssues(validateRunRequest({ scenario }), [
+      "scenario.templates.fighter.weapons[0].speed_kms",
+    ]);
+  }
+
+  const negative = baseAirGround();
+  negative.templates = {
+    fighter: {
+      kind: "fighter",
+      domain: "air",
+      weapons: [{ name: "aam", speed_kms: 1, ttl_s: -1, kill_km: -0.5, min_range_km: -2 }],
+    },
+  };
+  expectIssues(validateRunRequest({ scenario: negative }), [
+    "scenario.templates.fighter.weapons[0].ttl_s",
+    "scenario.templates.fighter.weapons[0].kill_km",
+    "scenario.templates.fighter.weapons[0].min_range_km",
+  ]);
+
+  const good = baseAirGround();
+  good.templates = {
+    fighter: {
+      kind: "fighter",
+      domain: "air",
+      weapons: [{ name: "aam", speed_kms: 0.3, ttl_s: 120, kill_km: 0.25, min_range_km: 1 }],
+    },
+  };
+  const result = validateRunRequest({ scenario: good });
+  assert.equal(result.ok, true, JSON.stringify((result as any).issues));
 });
 
 test("waypoints and terrain hills are bounded", () => {

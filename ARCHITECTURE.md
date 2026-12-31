@@ -12,7 +12,7 @@ The repository is organised as a multi-part application:
 - **Desktop shell:** Electron integration under `electron/`.
 - **Static assets:** files served by the frontend from `public/`.
 
-The browser and desktop experiences share the frontend application. Desktop mode adds the Electron shell; browser mode runs the frontend and backend as separate development processes.
+The Electron desktop shell is the only runtime. It starts the backend and the Next.js dev server as child processes and loads the renderer in a BrowserWindow, so there is no standalone browser workflow to keep in step.
 
 **Single source of truth for simulation:** the Python engine under `mini-services/minisim-api/minisim_pkg/` is the only authoritative simulation. Frontend TypeScript code does request shaping (`scenarioBuilder.ts`) and preview/demo stand-ins (`engagementSim.ts`, `defaultAirDemo.ts`), never physics or engagement resolution that user-visible results depend on.
 
@@ -104,20 +104,7 @@ They share a common origin but have diverged deliberately (branding, navigation,
 and the parent-message contract). Changing the replay payload format means
 changing both; a change to one alone is a bug.
 
-## 4. Runtime modes
-
-### Browser development mode
-
-This is a development workflow, not a supported runtime: it skips the Electron
-shell, so the model file picker and the navigation guards do not exist. The
-browser workflow uses two independently started processes:
-
-1. The backend development process runs from `mini-services/minisim-api`.
-2. The frontend development process runs from the repository root.
-3. The user opens the frontend at `http://localhost:3000`.
-4. The frontend communicates with the backend for work that requires the Python engine.
-
-Both processes must remain available during a browser session.
+## 4. Runtime mode
 
 ### Desktop mode
 
@@ -216,47 +203,38 @@ parent window at the same origin, and replies to that origin rather than `"*"`.
 ## 7. Known open issues
 
 Reported during the Phase 1 physics audit and the Phase 3 structure review.
-**None of these are fixed**: each one changes simulation output, the scenario
-contract, or both, so they wait for a decision rather than riding along with a
-refactor. They are listed here so nobody re-discovers them, and so any of them
-can be cited as a deliberate limitation instead of a surprise.
+Every issue from that audit, including S1, was fixed in the physics and
+satellite passes (see "Fixed" below). The list stays so nobody re-discovers
+them, and so any of them can be cited as a deliberate limitation instead of a
+surprise.
 
 Where a mechanism is described as heuristic, see the fidelity table in the
 Phase 1 pull request for the classification of every physics, combat and sensor
 mechanism (physics-based / reduced-order / heuristic).
 
-### Engine behaviour
+### Fixed in the physics pass
 
-| ID | Issue | Effect |
+| ID | Was | Now |
 | --- | --- | --- |
-| F1 | `Simulation.winner()` counts *armed* units only, and decides at once when one side has none. | A scenario with armed units on one side (or none at all) ends at t = 0 with a winner or a draw. Bundled scenarios are unaffected; a hand-built one can "finish" before it starts. |
-| F2 | `verify_mission` reports `within_budget: true` for a plan it could not afford. | `within_budget` is computed from fuel actually spent and the engine aborts unaffordable burns, so it is `true` even when the plan failed. `ok: false` is the reliable signal. Pinned by `test_verify_mission_reports_an_unaffordable_plan`. |
-| F4 | Fuel is charged for movement the map clamp cancels. | A unit pinned on the world boundary keeps burning at cruise rate. Reproduced with a drone ordered outside the map: it sat at x = 300 and lost fuel for four intervals. |
-| F5 | The remainder of a step after reaching a waypoint is not billed as loiter. | Slightly optimistic fuel use at the end of a leg. |
-| F6 | Scheduled shots resolve after `time += dt`. | The hit is applied and logged at the end of the step, while `tof` was computed from the track position at fire time: a hit is not a true lead solution. Matches what PARAMETERS.md says, so it is documented rather than wrong. |
-| F7 | Overhead satellite tracks ignore comms range. | A track goes to every friendly unit with `comms_km > 0`, unlike the air/ground comms rule which checks the distance. |
-| F8 | Conjunction screening only sees pairs within `16*dt + 2 km` of each other at some step. | With `dt = 10` that is a ~170 km window, so a fast high-crossing pair can slip through between steps. |
-| F9 | Debris fragments are not momentum-conserving. | Eight fragments get a random dV (sigma 0.15 km/s) instead of an ejecta model. |
-| F11 | `Simulation.history` grows every step for every platform and is never read by the run path. | Memory growth only; nothing is exposed in the replay. Do not delete it: `render.py` (the plotting module) does read it. |
+| F1 | `winner()` counted *armed* units only and decided at once when one side had none, so a hand-built scenario could "finish" at t = 0. | A side wins only by destroying the armed strength of an opponent that had some; a one-sided scenario plays out to `end_time` and is decided on losses (`test_engine_models.py`). |
+| F2 | `verify_mission` reported `within_budget: true` for a plan it could not afford, because it compared the budget with the dv *actually spent* (0 for an aborted burn). | `within_budget` compares the budget with `planned_dv_kms`, the dv every step asked for; `total_dv_kms` still reports what was spent. |
+| F3 | `scenarioBuilder.spaceOrbit()` dropped `e`, `argp_deg` and `m_deg`, so an eccentric element set arrived in Python as a circle. | The `a_km` branch passes the whole element set through (`u_deg` is mapped to `m_deg` when the anomaly is missing). |
+| F4 | Fuel was charged for movement the map clamp cancelled: a unit pinned on the world edge kept burning at cruise rate. | Fuel is charged for the ground distance actually covered; a pinned unit burns the loiter rate. |
+| F5 | The remainder of a step after reaching a waypoint was not billed at all. | It is billed at the loiter rate. |
+| F6 | Shots were a timer: `tof` came from the track position at fire time and resolution happened after `time += dt`, so a hit was not a lead solution and a moving target could not escape. | Rounds are `Missile` objects with lead-pursuit guidance, a proximity fuse and a finite motor time; they resolve when they arrive, and can miss because the target moved or outran them. |
+| F7 | Overhead satellite tracks ignored comms range and went to every friendly unit with `comms_km > 0`. | A track is delivered only to friendly units within their own `comms_km` of the point under the satellite; with no listener the report is not passed on. |
+| F8 | Conjunction screening only looked at pairs within a fixed `16 * dt + 2` km window, so a fast crossing pair could slip between steps. | The window is `relative speed × dt + conjunction_km`, the exact bound for the linear model `closest_approach()` assumes. |
+| F9 | Debris fragments got independent random kicks, so the cloud carried momentum the collision never gave it. | Ejecta directions have their mean removed and are rescaled, so the fragments carry no net momentum and the requested RMS spread. |
+| F10 | Template de-duplication only compared keys, so a third identical unit minted `mig-29-3` and the payload grew with every duplicate. | A template with identical content is reused wherever it already exists. |
+| F11 | `Simulation.history` grew every step for every platform and the run path never read it. | Recording is behind `Simulation.record_history`; `run_scenario.py` turns it off. `render.py` (the plotting module) still gets it by default. |
+| S1 | The editor wrote satellites to the top level of an air-ground scenario, but the engine read only `space.satellites`, so editor satellites never flew over, scanned or reported. The overhead model also raised `KeyError: 'origin'` when the block had no origin. | `scenario.overhead_spec()` merges a top-level `satellites` list into `space.satellites` by name and validates `space.origin` with a clear error. The editor now writes `space: {origin, satellites}`, keeping a loaded origin, and satellites created from one preset get their own plane and phase (`spreadOrbit()`). |
 
-### Frontend behaviour
+### Still open
 
-| ID | Issue | Effect |
-| --- | --- | --- |
-| F3 | `scenarioBuilder.spaceOrbit()` drops `e`, `argp_deg` and `m_deg` when the orbit is given as an element set (`a_km`). | An eccentric orbit silently becomes circular on its way to Python. Pinned as-is by the frontend test and flagged rather than changed. |
-| F10 | Template de-duplication skips existing keys. | A third unit whose template matches `mig-29-2` still gets `mig-29-3`; the payload only grows. |
-
-### Multi-domain link
-
-| ID | Issue | Effect |
-| --- | --- | --- |
-| S1 | The editor writes satellites to the top level of an air-ground scenario (`satellites`, `stations`), but the engine reads them from `space.satellites` (`scenario.py` line 76 -> `Overhead(data["space"], sim)` -> `overhead.py`). | Satellites added in the UI are not seen by the engine: they do not fly over, scan, or report. A scenario file that already carries a `space` block keeps working (the block survives the merge), but the editor's satellite list is not written into it. The overhead path also requires `space.origin`; without it `overhead.py` raises `KeyError: 'origin'`. |
+Nothing from the Phase 1 audit. New issues found since are listed here as they
+are found.
 
 ### How to use this list
 
-- If you want the simulator to stay a fast, abstract wargame, label these as
-  intended and keep the docs saying so.
-- If you want physical credibility, F1, F4, F6 and S1 change results and need
-  golden baselines regenerated; F9 and F11 need new models, not fixes.
 - Anything here that gets fixed must update `tests/golden/` in the same commit
   and say so in the pull request.

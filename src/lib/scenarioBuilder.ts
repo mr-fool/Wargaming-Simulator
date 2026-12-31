@@ -14,6 +14,13 @@ function clone<T>(v: T): T {
 }
 
 /**
+ * Where the battle map sits on the Earth for the overhead satellite model.
+ * A loaded scenario's `space.origin` wins; this is the same default the
+ * bundled `overwatch` scenario uses.
+ */
+export const OVERHEAD_ORIGIN = { lat: 35, lon: 45 };
+
+/**
  * Default overhead pass time for a satellite at a given index.
  * Exported because Editor.tsx uses it when adding/verifying satellites.
  */
@@ -119,11 +126,20 @@ function spaceOrbit(
   }
 
   if (typeof o.a_km === "number" && Number.isFinite(o.a_km)) {
+    // An element set stays an element set: e, argp and mean anomaly all reach
+    // Python, so an eccentric orbit does not silently become a circle.
     return {
       a_km: o.a_km,
+      e: typeof o.e === "number" && Number.isFinite(o.e) ? o.e : 0,
       inc_deg: typeof o.inc_deg === "number" ? o.inc_deg : 0,
       raan_deg: typeof o.raan_deg === "number" ? o.raan_deg : 0,
-      u_deg: typeof o.u_deg === "number" ? o.u_deg : 0,
+      argp_deg: typeof o.argp_deg === "number" ? o.argp_deg : 0,
+      m_deg:
+        typeof o.m_deg === "number"
+          ? o.m_deg
+          : typeof o.u_deg === "number"
+            ? o.u_deg
+            : 0,
     };
   }
 
@@ -312,7 +328,6 @@ function buildAirGroundScenario(): Record<string, unknown> {
         world: { width: 300, height: 200 },
         templates: {},
         platforms: [],
-        satellites: [],
         stations: [],
       };
 
@@ -320,24 +335,29 @@ function buildAirGroundScenario(): Record<string, unknown> {
     ...((base.templates as Record<string, Record<string, unknown>>) ?? {}),
   };
 
-  const usedKeys = new Set<string>();
+  /** A key whose template is byte-identical to `tpl`, if one exists. */
+  const keyForTemplate = (tpl: Record<string, unknown>): string | undefined => {
+    const wanted = JSON.stringify(tpl);
+    return Object.keys(templates).find(
+      (key) => JSON.stringify(templates[key]) === wanted,
+    );
+  };
+
   const platforms = state.airUnits.map((u: AirUnitEntry) => {
-    let tplKey = u.presetKey || "unit";
     const { tpl: tplObj, domain, kind, icon, comms_km, mobile, speed } =
       backfillAirTemplate(u, presets);
+    const preferred = u.presetKey || "unit";
 
-    const existing = templates[tplKey];
-    if (
-      existing &&
-      usedKeys.has(tplKey) &&
-      JSON.stringify(existing) !== JSON.stringify(tplObj)
-    ) {
+    // Reuse any template that already holds this exact content - the unit's
+    // own key or a copy an earlier unit created - so identical units share
+    // one template and the payload does not grow with every duplicate.
+    let tplKey = keyForTemplate(tplObj) ?? preferred;
+    if (templates[tplKey] && JSON.stringify(templates[tplKey]) !== JSON.stringify(tplObj)) {
       let suffix = 2;
-      while (templates[`${tplKey}-${suffix}`]) suffix++;
-      tplKey = `${tplKey}-${suffix}`;
+      while (templates[`${preferred}-${suffix}`]) suffix++;
+      tplKey = `${preferred}-${suffix}`;
     }
 
-    usedKeys.add(tplKey);
     templates[tplKey] = tplObj;
 
     const platform: Record<string, unknown> = {
@@ -366,12 +386,18 @@ function buildAirGroundScenario(): Record<string, unknown> {
     return platform;
   });
 
+  // Satellites live under `space`, which is where the engine reads them
+  // (`scenario.overhead_spec()`), so an editor satellite actually flies over
+  // the battle. A loaded file may still carry the older top-level list.
+  const baseSpace = (base.space as Record<string, unknown>) ?? {};
   let satellites: Record<string, unknown>[];
 
   if (state.spaceObjects.length > 0) {
     satellites = state.spaceObjects
       .map((obj, idx) => overheadSatellite(obj, idx))
       .filter((s): s is Record<string, unknown> => s !== null);
+  } else if (Array.isArray(baseSpace.satellites)) {
+    satellites = clone(baseSpace.satellites as Record<string, unknown>[]);
   } else if (Array.isArray(base.satellites)) {
     satellites = clone(base.satellites as Record<string, unknown>[]);
   } else {
@@ -437,7 +463,13 @@ function buildAirGroundScenario(): Record<string, unknown> {
     },
     templates,
     platforms,
-    satellites,
+    space: satellites.length > 0
+      ? {
+          ...baseSpace,
+          origin: (baseSpace.origin as Record<string, unknown>) ?? OVERHEAD_ORIGIN,
+          satellites,
+        }
+      : base.space,
     stations,
   };
 }

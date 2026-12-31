@@ -18,8 +18,8 @@ forms (see space.py) work too.
 import math
 
 from .adaptors import Observer
-from .sim import Track
-from .space import Orbit, circular_through, elevation_deg, ground_eci
+from .sim import Track, hdist
+from .space import Orbit, circular_through, elevation_deg, ground_eci, subpoint
 
 KM_PER_DEG = 111.2
 
@@ -27,7 +27,10 @@ KM_PER_DEG = 111.2
 class Overhead(Observer):
     def __init__(self, spec, sim):
         super().__init__()
-        self.lat0, self.lon0 = spec["origin"]["lat"], spec["origin"]["lon"]
+        origin = spec.get("origin")
+        if not isinstance(origin, dict) or "lat" not in origin or "lon" not in origin:
+            raise ValueError("overhead: 'origin' with 'lat' and 'lon' is required")
+        self.lat0, self.lon0 = float(origin["lat"]), float(origin["lon"])
         self.sats = []
         for s in spec.get("satellites", []):
             o = s["orbit"]
@@ -51,6 +54,13 @@ class Overhead(Observer):
             KM_PER_DEG * math.cos(math.radians(self.lat0)))
         return lat, lon
 
+    def local(self, sim, lat, lon):
+        """Map coordinates of a point on the ground - the inverse of latlon()."""
+        y = (lat - self.lat0) * KM_PER_DEG + sim.height / 2
+        x = (lon - self.lon0) * KM_PER_DEG * math.cos(math.radians(self.lat0)) \
+            + sim.width / 2
+        return x, y
+
     def on_step(self, sim):
         t = sim.time
         for sat in self.sats:
@@ -67,8 +77,16 @@ class Overhead(Observer):
                         {sat["side"]})
             if not up:
                 continue
+            # The report has to reach a unit over a downlink: a friendly unit
+            # inside its own comms range of the point under the satellite.
+            # Without a listener the satellite has nowhere to send anything.
+            below_lat, below_lon = subpoint(above, t)
+            bx, by = self.local(sim, below_lat, below_lon)
             friends = [p for p in sim.platforms.values()
-                       if p.alive and p.side == sat["side"] and p.comms_km > 0]
+                       if p.alive and p.side == sat["side"] and p.comms_km > 0
+                       and hdist(p.pos, (bx, by)) <= p.comms_km]
+            if not friends:
+                continue
             for p in sim.platforms.values():
                 if (not p.alive or p.side == sat["side"]
                         or p.domain not in sat["domains"]):

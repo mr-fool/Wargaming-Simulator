@@ -12,6 +12,38 @@ export type IdFactory = (prefix: string) => string;
 
 const DEFAULT_ORBIT: SpaceOrbit = { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 };
 
+/**
+ * Spread constants for satellites created from the same preset. The golden
+ * angle puts every plane as far as possible from the previous one for any
+ * number of satellites; the phase step keeps same-plane satellites apart.
+ */
+const RAAN_STEP_DEG = 137.508;
+const PHASE_STEP_DEG = 73.0;
+
+function wrapDeg(deg: number): number {
+  return ((deg % 360) + 360) % 360;
+}
+
+/**
+ * Give the `index`-th satellite of a constellation its own plane and phase.
+ * Deterministic: the same index always produces the same orbit, so runs are
+ * reproducible without a random source. Index 0 keeps the preset orbit exactly.
+ */
+export function spreadOrbit(orbit: SpaceOrbit, index: number): SpaceOrbit {
+  const out: SpaceOrbit = { ...orbit };
+  if (index <= 0) return out;
+  const raan = typeof out.raan_deg === "number" ? out.raan_deg : 0;
+  out.raan_deg = wrapDeg(raan + index * RAAN_STEP_DEG);
+  if (typeof out.u_deg === "number") {
+    out.u_deg = wrapDeg(out.u_deg + index * PHASE_STEP_DEG);
+  } else if (typeof out.m_deg === "number") {
+    out.m_deg = wrapDeg(out.m_deg + index * PHASE_STEP_DEG);
+  } else if (typeof out.alt_km === "number") {
+    out.u_deg = wrapDeg(index * PHASE_STEP_DEG);
+  }
+  return out;
+}
+
 function cloneSensors(template: unknown): Record<string, unknown>[] {
   const sensors = (template as { sensors?: unknown })?.sensors;
   return Array.isArray(sensors)
@@ -38,7 +70,7 @@ export function createSpaceObjectFromPreset(
     presetKey,
     name: `Sat-${existingCount + 1}`,
     side: "blue",
-    orbit: { ...orbit },
+    orbit: spreadOrbit(orbit, existingCount),
     dv_kms: (t.dv_kms as number) ?? 0.1,
     avoid: (t.avoid as boolean) ?? false,
     payload: (t.payload as { type: string; min_elev_deg: number }) || null,
