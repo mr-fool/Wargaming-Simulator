@@ -26,8 +26,21 @@ The browser and desktop experiences share the frontend application. Desktop mode
 | `src/lib/defaultAirDemo.ts` | Preview-only default Overwatch demo data | Scenario data + frames for the demo above. Not authoritative. See top-of-file note. |
 | `src/components/Viewer3D.tsx` | Replay viewer wrapper | Embeds `public/viewer.html` in an iframe, builds combined `minisim-replay-1` payloads for air/ground + space satellites, normalizes orbital elements, injects the default air demo when a space scenario has no air/ground units. |
 | `public/` | Static assets | Frontend-served assets such as `viewer.html` and `logo.svg`. |
-| `electron/` | Desktop integration | Electron-related startup and packaging code. |
+| `electron/` | Desktop integration | `main.cjs` (startup, IPC, llama-server lifecycle), `validate.cjs` (pure guards), `ports.cjs` (listeners on a port, and stopping only the ones that belong to this checkout). |
+| `src/components/Editor.tsx` | Editor panel entry | Chooses the domain section; the sections themselves live in `src/components/editor/` (`space/`, `air/`, and shared `ui.tsx`). |
+| `src/lib/scenarioImport.ts` | Scenario file → editor state | Pure mapping used by `page.tsx` when a scenario is loaded, including catalogue references and preset identity. |
+| `src/lib/assetFactory.ts` | Preset → new asset | Pure creation of a unit/satellite/station from a preset, including spawn geometry. |
 | `mini-services/minisim-api/` | Backend service | Separate Node.js project; coordinates requests that require the Python engine. Entry point: `index.ts`. |
+| `mini-services/minisim-api/index.ts` | Server wiring | Creates the HTTP server, applies the request guards, dispatches to a route, sweeps orphaned run artifacts at startup. No endpoint logic lives here. |
+| `mini-services/minisim-api/config.ts` | Configuration | Port, bind address, allowed origins/hosts, engine limits, `PYTHON_BIN`, and every path derived from the service directory. |
+| `mini-services/minisim-api/http.ts` | HTTP plumbing | `send`, `readBody` (size-capped), CORS/hardening headers, and the single error-to-response mapping. |
+| `mini-services/minisim-api/runner.ts` | Python child process | Spawns the engine with a staged payload, enforces the concurrency cap, timeout, output limits and client-disconnect kill; classifies failures. Also owns the startup sweep for artifacts left by a hard kill. |
+| `mini-services/minisim-api/routes/` | Endpoints | `health.ts`, `scenarios.ts`, `engine.ts`, `ai.ts` plus the route table and dispatcher in `index.ts`. Routes stay thin: read body, validate, call the runner. |
+| `mini-services/minisim-api/presets.ts` | Editor presets | The unit/satellite templates the sidebar offers. Data only; the engine never reads it. |
+| `mini-services/minisim-api/guard.ts` | Request guards | Host, Origin and content-type checks that run before any route. |
+| `mini-services/minisim-api/ai.ts` | Local model client | llama.cpp `/health` and `/v1/chat/completions` wrapper. |
+| `mini-services/minisim-api/schema.ts` | Scenario schema (import point) | Barrel that re-exports the versioned schema from `schema/`. |
+| `mini-services/minisim-api/schema/` | Scenario schema (implementation) | `checker.ts` primitives, `limits.ts` bounds, `vocabulary.ts` names, `plugins.ts` allow-list, `units.ts`, `shared.ts`, `airGround.ts`, `space.ts`, `index.ts` request entry points. Pure functions; no I/O. |
 | `mini-services/minisim-api/*.py` | Python entry scripts | `run_scenario.py` (runs), `verify_mission.py` (mission checks), `mission_ext.py` (shared engine extension used by both). |
 | `mini-services/minisim-api/minisim_pkg/` | Python engine | Bundled copy of the minisim engine, plus bundled scenario files in `scenarios/`. |
 | `package.json` | Root project manifest | Root scripts and dependencies. |
@@ -42,7 +55,53 @@ The browser and desktop experiences share the frontend application. Desktop mode
 
 The file names in this table were checked against the source. Re-check them when the layout changes.
 
-## 3. Runtime modes
+## 3. Module layout
+
+The backend is layered so that each concern has one home. Requests flow down
+this list and never skip a layer:
+
+```text
+index.ts        server, guards, dispatch, startup sweep
+  routes/       one file per endpoint group; thin handlers
+    schema.ts   validation of everything a client sends (pure)
+    runner.ts   the only place a Python process is spawned
+      *.py      run_scenario.py / verify_mission.py
+        minisim_pkg/   the engine: the only simulation authority
+```
+
+Rules that keep the layers honest:
+
+- `schema/` is pure. It inspects a parsed JSON value and returns issues with
+  field paths. It never touches the filesystem, spawns a process, or rewrites
+  a value it was given (the single exception is mapping allow-listed plug-in
+  IDs onto their bundled paths).
+- `runner.ts` is the only module that spawns Python, and it owns the limits
+  (concurrency, timeout, output size) rather than the routes.
+- Routes contain no simulation logic and no Python knowledge: they read a body,
+  validate it, and hand it to the runner.
+- `minisim_pkg/` is never imported by the TypeScript layer. It is a separate
+  Python package, driven only through the two entry scripts.
+- `minisim_pkg/plugins.py` stays generic on purpose: the plug-in allow-list is
+  enforced at the API boundary (`schema/plugins.ts`), so bundling a new
+  user-authored plug-in does not require changing the loader.
+
+### The two `viewer.html` files
+
+`public/viewer.html` and `mini-services/minisim-api/minisim_pkg/minisim/viewer.html`
+are separate copies, and they are expected to differ:
+
+- `public/viewer.html` is served by Next.js and embedded by
+  `src/components/Viewer3D.tsx`. It is the app's viewer and receives
+  `minisim-replay-1` messages from the parent window.
+- `minisim_pkg/minisim/viewer.html` belongs to the bundled Python package and is
+  opened by `minisim/gui.py` and `python -m minisim --replay` (its "Studio"
+  link points at the package's own pages).
+
+They share a common origin but have diverged deliberately (branding, navigation,
+and the parent-message contract). Changing the replay payload format means
+changing both; a change to one alone is a bug.
+
+## 4. Runtime modes
 
 ### Browser development mode
 
@@ -67,7 +126,7 @@ The root `npm run desktop` command runs `electron electron/main.cjs`, which:
 
 Both child processes are stopped when the application exits. Consult `electron/main.cjs` before changing startup behaviour.
 
-## 4. High-level request lifecycle
+## 5. High-level request lifecycle
 
 The documented application boundary can be represented as:
 
@@ -90,7 +149,7 @@ Backend response
 Frontend presentation
 ```
 
-## 5. Trust boundary and request validation
+## 6. Trust boundary and request validation
 
 The backend listens on `127.0.0.1:3031` only and has no authentication. Its
 threat model is therefore "another page in the user's browser, or another local
@@ -109,7 +168,8 @@ accepted: they are not browser-driven and cannot be triggered by a web page.
 
 The scenario schema (`mini-services/minisim-api/schema.ts`, version `1`,
 reported by `/health`) is the single definition of what `/run` and
-`/verify-mission` accept. It checks types, finite numbers, ranges, unit counts,
+`/verify-mission` accept. `schema.ts` is the import point; the checks live in
+`schema/`, split by concern. It checks types, finite numbers, ranges, unit counts,
 duplicate names, known behaviors, template references, mission steps and the
 `end_time / dt` budget. Rejections are structured:
 
@@ -130,12 +190,14 @@ Process limits keep one request from pinning the machine: at most
 `MAX_CONCURRENT_RUNS` Python processes (the next request gets a 429), a
 `RUN_TIMEOUT_MS` wall clock, and caps on captured stdout/stderr. A run is killed
 when it times out or when the client disconnects; the engine's staged payload is
-removed on `SIGTERM` (`run_scenario.py`).
+removed on `SIGTERM` (`run_scenario.py`). A hard `SIGKILL` cannot be caught, so
+`runner.ts` also sweeps leftover `tmp*.tmp` (staged scenarios) and
+`payload_*.json` (staged requests) older than an hour when the service starts.
 
 Python tracebacks are never returned to a client. Failures are logged server
 side; the response carries at most a one-line `SomeError: message`.
 
-On the desktop side (`electron/validate.cjs`): the model path must be an
+On the desktop side (`electron/validate.cjs`, `electron/ports.cjs`): the model path must be an
 absolute, existing `.gguf` file, the window may only navigate to the app origin,
 new windows are denied (external links go to the browser), and startup port
 cleanup only terminates processes whose command line belongs to this checkout.

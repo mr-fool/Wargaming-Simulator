@@ -44,7 +44,22 @@ const eslintConfig = [...nextCoreWebVitals, ...nextTypescript, {
     "no-useless-escape": "off",
   },
 }, {
-  ignores: ["node_modules/**", ".next/**", "out/**", "build/**", "next-env.d.ts", "examples/**", "skills", "electron/**", "mini-services/**"]
+  // The desktop entry points are CommonJS by necessity (Electron loads .cjs
+  // before any bundler runs), so require() is the only option there.
+  files: ["electron/**/*.cjs"],
+  rules: { "@typescript-eslint/no-require-imports": "off" },
+}, {
+  ignores: [
+    "node_modules/**",
+    ".next/**",
+    "out/**",
+    "build/**",
+    "next-env.d.ts",
+    "examples/**",
+    "skills",
+    "mini-services/minisim-api/runs/**",
+    "mini-services/minisim-api/minisim_pkg/**",
+  ],
 }];
 
 export default eslintConfig;

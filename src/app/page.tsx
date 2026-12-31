@@ -1,9 +1,11 @@
 "use client";
 import { useEffect, useState, useCallback, useMemo } from "react";
 import { api } from "@/lib/api";
-import { useStore, uid, type AirUnitEntry, type SpaceObjectEntry, type SpaceOrbit, type SpaceStationEntry } from "@/lib/store";
+import { useStore, uid } from "@/lib/store";
 import { buildCurrentScenario } from "@/lib/scenarioBuilder";
-import type { ScenarioSummary, Preset, RunResult } from "@/lib/types";
+import { buildEditorState, catalogueIndex, needsCatalogue } from "@/lib/scenarioImport";
+import { createAssetForPreset } from "@/lib/assetFactory";
+import type { ScenarioSummary, RunResult } from "@/lib/types";
 import { ProjectTree } from "@/components/ProjectTree";
 import { Editor } from "@/components/Editor";
 import { Viewer3D } from "@/components/Viewer3D";
@@ -39,113 +41,46 @@ export default function Home() {
   const setRunError = useStore((s) => s.setRunError);
   const setRunResult = useStore((s) => s.setRunResult);
 
-  const worldWidth = useStore(
-    (s) => (s as unknown as { worldWidth?: number }).worldWidth ?? 300,
-  );
-  const worldHeight = useStore(
-    (s) => (s as unknown as { worldHeight?: number }).worldHeight ?? 200,
-  );
+  const worldWidth = useStore((s) => s.worldWidth);
+  const worldHeight = useStore((s) => s.worldHeight);
 
   // ---- load a scenario file into the editor ----
   async function loadScenario(name: string, list?: ScenarioSummary[]) {
     const currentPresets = useStore.getState().presets;
     try {
-      let data: Record<string, unknown>;
-      if (name === "empty-space") {
-        data = await api.getEmptySpace();
-      } else {
-        data = await api.getScenario(name);
+      const data =
+        name === "empty-space"
+          ? ((await api.getEmptySpace()) as Record<string, unknown>)
+          : ((await api.getScenario(name)) as Record<string, unknown>);
+
+      let catalogue: Record<string, Record<string, unknown>> = {};
+      if (needsCatalogue(data)) {
+        try {
+          catalogue = catalogueIndex(await api.getCatalogue());
+        } catch {
+          /* fall back to the bare reference */
+        }
       }
-      const summary = (list ?? scenarios).find((s) => s.name === name);
-      const isSpace = data.domain === "space" || summary?.domain === "space";
-      setScenario(name, (data.name as string) || summary?.title || name);
-      setDomain(isSpace ? "space" : "air-ground");
-      setWorld({
-        width: (data.world as { width?: number })?.width ?? 300,
-        height: (data.world as { height?: number })?.height ?? 200,
-        end_time: data.end_time as number,
-        dt: data.dt as number,
+
+      const loaded = buildEditorState({
+        name,
+        data,
+        summary: (list ?? scenarios).find((s) => s.name === name),
+        presets: currentPresets,
+        catalogue,
+        newId: uid,
       });
 
-      if (isSpace) {
-        const rawObjects = (data.objects as Record<string, unknown>[]) || [];
-        let catalogue: Record<string, Record<string, unknown>> = {};
-        if (rawObjects.some((o) => o.from_catalogue)) {
-          try {
-            const cat = await api.getCatalogue();
-            catalogue = Object.fromEntries(cat.objects.map((c) => [c.name, c as unknown as Record<string, unknown>]));
-          } catch {
-            /* fall back to the bare reference */
-          }
-        }
-        const objects = rawObjects.map((spec) => {
-          const o = spec.from_catalogue ? { ...(catalogue[spec.from_catalogue as string] ?? {}), ...spec } : spec;
-          return {
-            id: uid("obj"),
-            presetKey: "leo-sat",
-            name: (o.name as string) || (o.from_catalogue as string) || "Object",
-            side: (o.side as "blue" | "red") || "none",
-            orbit: (o.orbit as SpaceOrbit) || { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 },
-            dv_kms: o.dv_kms as number | undefined,
-            avoid: o.avoid as boolean | undefined,
-            payload: (o.payload as { type: string; min_elev_deg: number }) || null,
-            signature: o.signature as number | undefined,
-            sequence: ((o.sequence as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
-            sensors: ((o.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
-            from_catalogue: o.from_catalogue as string | undefined,
-            kind: o.kind as string | undefined,
-            spec: { ...spec },
-          };
-        }) as SpaceObjectEntry[];
-        const stations = ((data.stations as Record<string, unknown>[]) || []).map((s) => ({
-          id: uid("stn"),
-          presetKey: "ground-radar-site",
-          name: s.name as string,
-          side: (s.side as "blue" | "red") || "blue",
-          lat: s.lat as number,
-          lon: s.lon as number,
-          sensors: ((s.sensors as Record<string, unknown>[]) || []).map((x) => ({ ...x })),
-          spec: { ...s },
-        })) as SpaceStationEntry[];
-        useStore.setState({
-          baseScenario: data,
-          spaceObjects: objects,
-          spaceStations: stations,
-          airUnits: [],
-          selectedId: objects[0]?.id ?? null,
-        });
-      } else {
-        const templates = (data.templates as Record<string, Record<string, unknown>>) || {};
-        const platforms = (data.platforms as Record<string, unknown>[]) || [];
-        const units: AirUnitEntry[] = platforms.map((p) => {
-          const tplName = p.template as string;
-          const { name, side, pos, template: _t, altitude, heading, waypoints, ...own } = p;
-          void _t;
-          const tpl: Record<string, unknown> = { ...(templates[tplName] || {}), ...own };
-          if (tpl.kind === undefined && tplName) tpl.kind = tplName;
-          const presetKey = guessPresetKey(tpl, name as string, currentPresets);
-          const xyz = (pos as number[]) || [0, 0];
-          return {
-            id: uid("u"),
-            presetKey,
-            name: name as string,
-            side: (side as "blue" | "red") || "blue",
-            pos: [xyz[0], xyz[1]] as [number, number],
-            altitude_km: (altitude as number | undefined) ?? (xyz.length > 2 ? xyz[2] : undefined),
-            heading_deg: (heading as number) ?? 0,
-            speed_kms: tpl.max_speed as number | undefined,
-            waypoints: waypoints as number[][] | undefined,
-            template: tpl,
-          };
-        });
-        useStore.setState({
-          baseScenario: data,
-          airUnits: units,
-          spaceObjects: [],
-          spaceStations: [],
-          selectedId: units[0]?.id ?? null,
-        });
-      }
+      setScenario(name, loaded.title);
+      setDomain(loaded.domain);
+      setWorld(loaded.world);
+      useStore.setState({
+        baseScenario: loaded.baseScenario,
+        airUnits: loaded.airUnits,
+        spaceObjects: loaded.spaceObjects,
+        spaceStations: loaded.spaceStations,
+        selectedId: loaded.selectedId,
+      });
       setRunResult(null);
     } catch (e: unknown) {
       setBootError(e instanceof Error ? e.message : String(e));
@@ -171,82 +106,31 @@ export default function Home() {
   // ---- add an asset from a preset ----
   const addAsset = useCallback(
     (presetKey: string) => {
-      if (!presets) return;
-      const p = presets[presetKey];
-      if (!p) return;
+      const preset = presets?.[presetKey];
+      if (!preset) return;
 
-      if (domain === "space") {
-        if (p.type === "space") {
-          const t = p.template as Record<string, unknown>;
-          const orbit =
-            (t.orbit as { alt_km?: number; inc_deg: number; raan_deg: number; u_deg: number }) || {
-              alt_km: 800,
-              inc_deg: 53,
-              raan_deg: 0,
-              u_deg: 0,
-            };
-          const obj: SpaceObjectEntry = {
-            id: uid("obj"),
-            presetKey,
-            name: `Sat-${spaceObjects.length + 1}`,
-            side: "blue",
-            orbit: { ...orbit },
-            dv_kms: (t.dv_kms as number) ?? 0.1,
-            avoid: (t.avoid as boolean) ?? false,
-            payload: (t.payload as { type: string; min_elev_deg: number }) || null,
-            signature: (t.signature as number) ?? 1.0,
-            sequence: [],
-            sensors: ((t.sensors as Record<string, unknown>[]) || []).map((s) => ({ ...s })),
-          };
-          addSpaceObject(obj);
-          useStore.setState({ selectedId: obj.id });
-        } else if (p.type === "space-ground") {
-          const st: SpaceStationEntry = {
-            id: uid("stn"),
-            presetKey,
-            name: `Site-${spaceStations.length + 1}`,
-            side: "blue",
-            lat: p.defaults.lat ?? 35,
-            lon: p.defaults.lon ?? -100,
-            sensors: ((p.template.sensors as unknown as Record<string, unknown>[]) || []).map(
-              (s) => ({ ...s }),
-            ),
-          };
-          addSpaceStation(st);
-          useStore.setState({ selectedId: st.id });
-        }
-      } else {
-        const tpl = JSON.parse(JSON.stringify(p.template)) as Record<string, unknown>;
+      const created = createAssetForPreset({
+        domain,
+        presetKey,
+        preset,
+        airUnitCount: airUnits.length,
+        spaceObjectCount: spaceObjects.length,
+        stationCount: spaceStations.length,
+        worldWidth,
+        worldHeight,
+        spawnDistanceKm,
+        newId: uid,
+      });
 
-        // Spawn at spawnDistanceKm from battlefield center, random bearing,
-        // clamped inside world bounds.
-        const cx = worldWidth / 2;
-        const cy = worldHeight / 2;
-        const maxR = Math.max(0, Math.min(cx, cy) - 2);
-        const r = Math.max(0, Math.min(spawnDistanceKm, maxR));
-        const theta = Math.random() * Math.PI * 2;
-        const x = Math.min(worldWidth - 2, Math.max(2, cx + Math.cos(theta) * r));
-        const y = Math.min(worldHeight - 2, Math.max(2, cy + Math.sin(theta) * r));
-
-        // Face the battlefield center so new units converge and engage instead
-        // of flying off along a fixed preset heading (e.g. 90° north).
-        const headingToCenterDeg =
-          ((Math.atan2(cy - y, cx - x) * 180) / Math.PI + 360) % 360;
-
-        const u: AirUnitEntry = {
-          id: uid("u"),
-          presetKey,
-          name: `${presetKey}-${airUnits.length + 1}`,
-          side: "blue",
-          pos: [x, y],
-          altitude_km: p.defaults.altitude_km,
-          heading_deg: headingToCenterDeg,
-          speed_kms: p.defaults.speed_kms,
-          template: tpl,
-        };
-
-        addAirUnit(u);
-        useStore.setState({ selectedId: u.id });
+      if (created.kind === "air-unit") {
+        addAirUnit(created.unit);
+        useStore.setState({ selectedId: created.unit.id });
+      } else if (created.kind === "space-object") {
+        addSpaceObject(created.object);
+        useStore.setState({ selectedId: created.object.id });
+      } else if (created.kind === "station") {
+        addSpaceStation(created.station);
+        useStore.setState({ selectedId: created.station.id });
       }
     },
     [
@@ -413,70 +297,4 @@ export default function Home() {
       </div>
     </div>
   );
-}
-
-// ---- helpers ----------------------------------------------------------------
-/**
- * Identify the preset for a loaded air/ground platform.
- *
- * Identity-first matching: unit name (e.g. "f-16-7", "mig-29-1") is the
- * strongest signal. Kind alone is NOT unique — both MiG-29 and F-16 are
- * "fighter", so a kind-only match would collapse distinct fighters onto the
- * first preset with that kind (mig-29).
- */
-function guessPresetKey(
-  tpl: Record<string, unknown>,
-  unitName: string | undefined,
-  presets: Record<string, Preset> | null,
-): string {
-  if (!presets) return "mig-29";
-
-  const entries = Object.entries(presets);
-  const nameLc = (unitName ?? "").toLowerCase();
-  const tplName = String(tpl.name ?? "").toLowerCase();
-  const kind = String(tpl.kind ?? "").toLowerCase();
-  const symbol = String(tpl.symbol ?? "").toLowerCase();
-  const icon = String(tpl.icon ?? "").toLowerCase();
-
-  // 1) unit name or template name contains the preset key
-  const nameHaystack = `${nameLc} ${tplName}`;
-  if (nameHaystack.trim()) {
-    // longest preset keys first so "comm-link" matches before "comm"
-    const byLength = [...entries].sort((a, b) => b[0].length - a[0].length);
-    for (const [k] of byLength) {
-      const kl = k.toLowerCase();
-      if (nameHaystack.includes(kl)) return k;
-    }
-  }
-
-  // 2) exact symbol match
-  if (symbol) {
-    for (const [k, p] of entries) {
-      const s = String((p.template as Record<string, unknown>).symbol ?? "").toLowerCase();
-      if (s && s === symbol) return k;
-    }
-  }
-
-  // 3) exact icon match, only if unambiguous
-  if (icon) {
-    const iconMatches = entries.filter(
-      ([, p]) => String((p.template as Record<string, unknown>).icon ?? "").toLowerCase() === icon,
-    );
-    if (iconMatches.length === 1) return iconMatches[0][0];
-  }
-
-  // 4) exact kind match, only if unambiguous
-  if (kind) {
-    const kindMatches = entries.filter(
-      ([, p]) => String((p.template as Record<string, unknown>).kind ?? "").toLowerCase() === kind,
-    );
-    if (kindMatches.length === 1) return kindMatches[0][0];
-    // if ambiguous (both mig-29 and f-16 are "fighter"), keep falling through;
-    // prefer a preset whose key starts with the kind prefix
-    for (const [k] of kindMatches) {
-      if (k.toLowerCase().startsWith(kind.slice(0, 3))) return k;
-    }
-  }
-
-  return "mig-29";
 }

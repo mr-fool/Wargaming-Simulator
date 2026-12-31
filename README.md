@@ -176,8 +176,15 @@ detect it on `localhost:8080`.
 │   └── preload.cjs           # contextBridge surface for the renderer
 ├── mini-services/
 │   └── minisim-api/
-│       ├── index.ts          # Node/TS HTTP server (port 3031)
-│       ├── ai.ts             # AI endpoints (/ai/health, /ai/debrief, /ai/commander)
+│       ├── index.ts          # Node/TS HTTP server entry (port 3031)
+│       ├── config.ts         # Ports, limits, paths, PYTHON_BIN
+│       ├── http.ts           # Body reading, headers, error mapping
+│       ├── runner.ts         # The Python child process and its limits
+│       ├── routes/           # One module per endpoint group
+│       ├── schema/           # Scenario validation (versioned)
+│       ├── presets.ts        # Editor presets (data only)
+│       ├── guard.ts          # Host/Origin/content-type guards
+│       ├── ai.ts             # llama.cpp client (/ai/*)
 │       └── ...               # Python simulation plumbing
 ├── src/
 │   ├── app/                  # Next.js app router pages
@@ -212,8 +219,8 @@ Python isn't on `PATH`, or it's named differently. Set `PYTHON_BIN=python3.11`
 (or similar) before running `npm run desktop`.
 
 **Port 3000 / 3031 / 8080 already in use**
-Kill the stray process, or edit the port constants at the top of
-`electron/main.cjs` and `mini-services/minisim-api/index.ts`.
+Kill the stray process, or edit the port constants in `electron/main.cjs` and
+`mini-services/minisim-api/config.ts`.
 
 ## Screenshots
 
