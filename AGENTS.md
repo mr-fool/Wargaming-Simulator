@@ -16,7 +16,7 @@ Repo: https://github.com/mr-fool/Wargaming-Simulator (main branch, latest commit
   - `src/app/layout.tsx` no longer mounts AISettings
   - Header no longer shows the yellow "W" badge icon (removed from `page.tsx`)
 - Backend:
-  - `mini-services/minisim-api/index.ts` has `/presets`, `/scenarios`, `/run`, `/verify-mission`, `/ai/health`, `/ai/debrief`, `/ai/commander`
+  - `mini-services/minisim-api/index.ts` is the thin entry point; endpoints live in `routes/` (`/presets`, `/scenarios`, `/run`, `/verify-mission`, `/ai/health`, `/ai/debrief`, `/ai/commander`), validation in `schema/`, the Python child process in `runner.ts`
   - `mini-services/minisim-api/ai.ts` wraps llama-server `/health` and `/v1/chat/completions`
 - Scenario builder:
   - `src/lib/scenarioBuilder.ts` exports `buildCurrentScenario`, `buildCurrentSpaceScenario`, `defaultPassTime`

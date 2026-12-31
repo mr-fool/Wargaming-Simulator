@@ -1,0 +1,181 @@
+/**
+ * Creating an editor asset from a preset.
+ *
+ * Pure functions with the environment injected (id factory, random bearing), so
+ * the spawn geometry — the part that is easy to get wrong — can be tested
+ * without a browser.
+ */
+import type { AirUnitEntry, SpaceObjectEntry, SpaceOrbit, SpaceStationEntry } from "./store";
+import type { Preset } from "./types";
+
+export type IdFactory = (prefix: string) => string;
+
+const DEFAULT_ORBIT: SpaceOrbit = { alt_km: 800, inc_deg: 53, raan_deg: 0, u_deg: 0 };
+
+function cloneSensors(template: unknown): Record<string, unknown>[] {
+  const sensors = (template as { sensors?: unknown })?.sensors;
+  return Array.isArray(sensors)
+    ? (sensors as Record<string, unknown>[]).map((s) => ({ ...s }))
+    : [];
+}
+
+export interface SpawnOptions {
+  /** Number already in the scenario, used to number the new asset. */
+  existingCount: number;
+  newId: IdFactory;
+}
+
+/** A satellite from a `type: "space"` preset. */
+export function createSpaceObjectFromPreset(
+  presetKey: string,
+  preset: Preset,
+  { existingCount, newId }: SpawnOptions,
+): SpaceObjectEntry {
+  const t = preset.template as Record<string, unknown>;
+  const orbit = (t.orbit as SpaceOrbit) || { ...DEFAULT_ORBIT };
+  return {
+    id: newId("obj"),
+    presetKey,
+    name: `Sat-${existingCount + 1}`,
+    side: "blue",
+    orbit: { ...orbit },
+    dv_kms: (t.dv_kms as number) ?? 0.1,
+    avoid: (t.avoid as boolean) ?? false,
+    payload: (t.payload as { type: string; min_elev_deg: number }) || null,
+    signature: (t.signature as number) ?? 1.0,
+    sequence: [],
+    sensors: cloneSensors(preset.template),
+  };
+}
+
+/** A ground station from a `type: "space-ground"` preset. */
+export function createStationFromPreset(
+  presetKey: string,
+  preset: Preset,
+  { existingCount, newId }: SpawnOptions,
+): SpaceStationEntry {
+  return {
+    id: newId("stn"),
+    presetKey,
+    name: `Site-${existingCount + 1}`,
+    side: "blue",
+    lat: preset.defaults.lat ?? 35,
+    lon: preset.defaults.lon ?? -100,
+    sensors: cloneSensors(preset.template),
+  };
+}
+
+export interface SpawnGeometry {
+  worldWidth: number;
+  worldHeight: number;
+  /** Desired distance from the battlefield centre, in km. */
+  spawnDistanceKm: number;
+  /** Bearing in radians; defaults to a random one. */
+  bearingRad?: number;
+}
+
+/**
+ * Place a new air/ground unit at `spawnDistanceKm` from the battlefield centre
+ * and point it at that centre, so units converge instead of flying off along a
+ * fixed preset heading. The position is clamped inside the world.
+ */
+export function spawnPoint({
+  worldWidth,
+  worldHeight,
+  spawnDistanceKm,
+  bearingRad = Math.random() * Math.PI * 2,
+}: SpawnGeometry): { pos: [number, number]; headingDeg: number } {
+  const cx = worldWidth / 2;
+  const cy = worldHeight / 2;
+  const maxR = Math.max(0, Math.min(cx, cy) - 2);
+  const r = Math.max(0, Math.min(spawnDistanceKm, maxR));
+  const x = Math.min(worldWidth - 2, Math.max(2, cx + Math.cos(bearingRad) * r));
+  const y = Math.min(worldHeight - 2, Math.max(2, cy + Math.sin(bearingRad) * r));
+  const headingDeg = ((Math.atan2(cy - y, cx - x) * 180) / Math.PI + 360) % 360;
+  return { pos: [x, y], headingDeg };
+}
+
+/** An air/ground unit from an air or ground preset. */
+export function createAirUnitFromPreset(
+  presetKey: string,
+  preset: Preset,
+  options: SpawnOptions & SpawnGeometry,
+): AirUnitEntry {
+  const { existingCount, newId, ...geometry } = options;
+  const { pos, headingDeg } = spawnPoint(geometry);
+  return {
+    id: newId("u"),
+    presetKey,
+    name: `${presetKey}-${existingCount + 1}`,
+    side: "blue",
+    pos,
+    altitude_km: preset.defaults.altitude_km,
+    heading_deg: headingDeg,
+    speed_kms: preset.defaults.speed_kms,
+    template: JSON.parse(JSON.stringify(preset.template)) as Record<string, unknown>,
+  };
+}
+
+export type CreatedAsset =
+  | { kind: "air-unit"; unit: AirUnitEntry }
+  | { kind: "space-object"; object: SpaceObjectEntry }
+  | { kind: "station"; station: SpaceStationEntry }
+  | { kind: "none" };
+
+/**
+ * Create whatever the preset describes in the active domain.
+ *
+ * A preset is only usable in its own domain: air/ground presets are ignored in
+ * the space editor and vice versa, which is what the sidebar relies on.
+ */
+export function createAssetForPreset(args: {
+  domain: "space" | "air-ground";
+  presetKey: string;
+  preset: Preset;
+  airUnitCount: number;
+  spaceObjectCount: number;
+  stationCount: number;
+  worldWidth: number;
+  worldHeight: number;
+  spawnDistanceKm: number;
+  newId: IdFactory;
+  bearingRad?: number;
+}): CreatedAsset {
+  const { domain, presetKey, preset, newId } = args;
+
+  if (domain === "space") {
+    if (preset.type === "space") {
+      return {
+        kind: "space-object",
+        object: createSpaceObjectFromPreset(presetKey, preset, {
+          existingCount: args.spaceObjectCount,
+          newId,
+        }),
+      };
+    }
+    if (preset.type === "space-ground") {
+      return {
+        kind: "station",
+        station: createStationFromPreset(presetKey, preset, {
+          existingCount: args.stationCount,
+          newId,
+        }),
+      };
+    }
+    return { kind: "none" };
+  }
+
+  if (preset.type === "space" || preset.type === "space-ground") return { kind: "none" };
+
+  return {
+    kind: "air-unit",
+    unit: createAirUnitFromPreset(presetKey, preset, {
+      existingCount: args.airUnitCount,
+      newId,
+      worldWidth: args.worldWidth,
+      worldHeight: args.worldHeight,
+      spawnDistanceKm: args.spawnDistanceKm,
+      bearingRad: args.bearingRad,
+    }),
+  };
+}

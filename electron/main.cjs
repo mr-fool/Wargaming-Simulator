@@ -4,10 +4,11 @@
  * Run with:  npm run desktop
  */
 const { app, BrowserWindow, shell, dialog, ipcMain } = require('electron');
-const { spawn, execSync } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
+const { freePort } = require('./ports.cjs');
 const {
   validateModelPath,
   isOurProcess,
@@ -70,89 +71,6 @@ function getLlamaBinary() {
     if (fs.existsSync(wingetLink)) return wingetLink;
   }
   return 'llama-server.exe';
-}
-
-// ---------- Port cleanup ----------
-//
-// Never kill blindly: a port may be held by something the user cares about.
-// List the listeners, inspect each command line, and only terminate the ones
-// that belong to this checkout.
-
-function listListeners(port) {
-  const found = [];
-  try {
-    if (isWin) {
-      const ps =
-        `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
-        'Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { ' +
-        `$p = Get-CimInstance Win32_Process -Filter "ProcessId=$_" -ErrorAction SilentlyContinue; ` +
-        'if ($p) { "$($p.ProcessId)`t$($p.CommandLine)" } }';
-      const out = execSync(`powershell -NoProfile -Command "${ps}"`, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      });
-      for (const line of out.split(/\r?\n/)) {
-        const [pid, ...rest] = line.split('\t');
-        const n = Number(pid);
-        if (Number.isInteger(n) && n > 0) found.push({ pid: n, cmdline: rest.join('\t') });
-      }
-    } else {
-      const out = execSync(`lsof -ti tcp:${port} -sTCP:LISTEN`, {
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'ignore'],
-      }).trim();
-      for (const pid of out.split('\n').filter(Boolean)) {
-        const n = Number(pid);
-        if (!Number.isInteger(n) || n <= 0) continue;
-        let cmdline = '';
-        try {
-          cmdline = fs.readFileSync(`/proc/${n}/cmdline`, 'utf8').split('\0').join(' ');
-        } catch {
-          try {
-            cmdline = execSync(`ps -o command= -p ${n}`, {
-              encoding: 'utf8',
-              stdio: ['ignore', 'pipe', 'ignore'],
-            }).trim();
-          } catch {
-            cmdline = '';
-          }
-        }
-        found.push({ pid: n, cmdline });
-      }
-    }
-  } catch {
-    // nothing listening
-  }
-  return found;
-}
-
-function freePort(port) {
-  const listeners = listListeners(port);
-  if (listeners.length === 0) return { freed: [], skipped: [] };
-
-  const freed = [];
-  const skipped = [];
-  for (const listener of listeners) {
-    if (!isOurProcess(listener.cmdline, ROOT)) {
-      skipped.push(listener);
-      log(
-        `port ${port} is held by PID ${listener.pid}, which is not part of this app ` +
-          `(${listener.cmdline || 'command line unavailable'}) — leaving it alone`,
-      );
-      continue;
-    }
-    try {
-      if (isWin) {
-        execSync(`taskkill /PID ${listener.pid} /T /F`, { stdio: 'ignore' });
-      } else {
-        process.kill(listener.pid, 'SIGTERM');
-      }
-      freed.push(listener.pid);
-    } catch (e) {
-      log(`could not stop our stale process ${listener.pid} on port ${port}: ${e.message}`);
-    }
-  }
-  return { freed, skipped };
 }
 
 // ---------- Settings persistence ----------
@@ -504,9 +422,9 @@ app.whenReady().then(async () => {
   // processes that belong to this checkout are stopped; anything else is
   // reported and left running, and the wait below then fails with a clear log.
   log('checking ports 3000, 3031, 8080 ...');
-  freePort(3000);
-  freePort(3031);
-  freePort(8080);
+  freePort(3000, { root: ROOT, isOurProcess, log });
+  freePort(3031, { root: ROOT, isOurProcess, log });
+  freePort(8080, { root: ROOT, isOurProcess, log });
 
   // Give Windows a moment to release sockets after taskkill
   await new Promise((r) => setTimeout(r, 400));

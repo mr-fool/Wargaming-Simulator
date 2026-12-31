@@ -24,7 +24,7 @@ The guiding rule is simple: document only what the current implementation define
 | Default | `python` on Windows, `python3` on macOS/Linux |
 | Example override | `py` (PowerShell on some Windows installations) |
 | Scope | Environment of the backend process (also passed through by `npm run desktop`) |
-| Defined in | `mini-services/minisim-api/index.ts`, constant `PYTHON_BIN`; same rule in `electron/main.cjs`, `startBackend()` |
+| Defined in | `mini-services/minisim-api/config.ts`, constant `PYTHON_BIN`; same rule in `electron/main.cjs`, `startBackend()` |
 
 PowerShell example:
 
@@ -52,7 +52,7 @@ If the variable is not set, the backend uses `python` on Windows and `python3` o
 | Component | Address | Configurable? | Defined in |
 |---|---|---|---|
 | Frontend development server | `http://localhost:3000` | No (fixed in scripts) | `package.json` (`dev`, `start`), `electron/main.cjs` (`NEXT_URL`) |
-| Backend service | `http://localhost:3031` | No (constant) | `mini-services/minisim-api/index.ts` (`PORT`); also `electron/main.cjs` (`BACKEND_URL`) and `src/lib/api.ts` (`BASE`) |
+| Backend service | `http://localhost:3031` | No (constant) | `mini-services/minisim-api/config.ts` (`PORT`); also `electron/main.cjs` (`BACKEND_URL`) and `src/lib/api.ts` (`BASE`) |
 
 If the backend port changes, update all three locations above, the README, and this table together.
 
@@ -71,11 +71,12 @@ All responses are JSON. Errors are returned as `{"error": "<message>", "code": "
 | POST | `/run` | Runs a scenario; body `{"scenario": {...}, "seed": <number, optional>}`. The frontend always sends `seed: 7` (`src/app/page.tsx`). | `run_scenario.py` |
 | POST | `/verify-mission` | Checks one object's mission steps; body `{"scenario": {...}, "object": "<name>"}` | `verify_mission.py` |
 
-Defined in `mini-services/minisim-api/index.ts` (the `createServer` route handler).
+Defined in `mini-services/minisim-api/routes/` (one module per endpoint group, dispatched by
+`index.ts`).
 
 ### Python process contract
 
-The backend writes the request body to a temporary JSON file, runs `<PYTHON_BIN> <script> <file>`, and deletes the file afterwards (`runPython()` in `index.ts`). The script prints one JSON object to standard output.
+The backend writes the request body to a temporary JSON file, runs `<PYTHON_BIN> <script> <file>`, and deletes the file afterwards (`runPython()` in `runner.ts`). The script prints one JSON object to standard output.
 
 Requests are validated against the versioned scenario schema before Python is
 started (`schema.ts`), and `scenario.plugins` is restricted to bundled plug-ins.
@@ -103,7 +104,7 @@ This section explains every field in the editor: what it does, its key and unit 
 
 - **Key** is the name in the scenario JSON. **Unit** comes from the engine's field names and code comments (`_km`, `_s`, `_deg`, "km/s").
 - **Engine default** is what the engine uses when the key is missing (source given for each table). Units added from *Add Asset* do not use these defaults: they start with the preset's values.
-- **Starting values** are the values in the bundled presets (`PRESETS` in `mini-services/minisim-api/index.ts`) and example scenarios. They are illustrative gameplay values, not real-world specifications. Begin with them and change one value at a time.
+- **Starting values** are the values in the bundled presets (`PRESETS` in `mini-services/minisim-api/presets.ts`) and example scenarios. They are illustrative gameplay values, not real-world specifications. Begin with them and change one value at a time.
 - **Validation:** neither the frontend nor the backend checks these values. The engine accepts any number; where it clamps or rejects a value, the table says so. Probabilities above 1 behave like 1, and below 0 like 0 (they are compared with a random number between 0 and 1).
 
 ### 4.1 Scenario settings
@@ -310,7 +311,7 @@ Use this format when adding a verified general application setting:
 
 | Name | Type | Default | Units | Allowed values | Description | Defined in |
 |---|---|---|---|---|---|---|
-| `PYTHON_BIN` | String | `python` (Windows), `python3` (macOS/Linux) | N/A | Executable name or path; not validated | Python executable used by the backend integration | `mini-services/minisim-api/index.ts` (`PYTHON_BIN`) |
+| `PYTHON_BIN` | String | `python` (Windows), `python3` (macOS/Linux) | N/A | Executable name or path; not validated | Python executable used by the backend integration | `mini-services/minisim-api/config.ts` (`PYTHON_BIN`) |
 | `NEXT_PUBLIC_API_BASE` | String | `http://localhost:3031` | N/A | URL; not validated | Backend address used by the frontend | `src/lib/api.ts` (`BASE`) |
 
 ## 9. Keeping this document accurate
