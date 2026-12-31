@@ -23,7 +23,8 @@ Repo: https://github.com/mr-fool/Wargaming-Simulator (main branch, latest commit
 - Scenario builder:
   - `src/lib/scenarioBuilder.ts` exports `buildCurrentScenario`, `buildCurrentSpaceScenario`, `defaultPassTime`
   - Air-ground mode filters out intercept-only satellites and converts `a_km` -> `alt_km` to prevent `KeyError: 'a_km'`
-  - The air-ground builder writes satellites to a **top-level** `satellites` key, while the engine reads `space.satellites` (`overhead.py`). Known issue S1 in [ARCHITECTURE.md §7](ARCHITECTURE.md#7-known-open-issues): satellites added in the UI do not reach the engine. Do not change it casually; it changes run output.
+  - The air-ground builder writes satellites to `space: { origin, satellites }`, which is what the engine reads (`scenario.overhead_spec()`). A top-level `satellites` list (the older shape) is still accepted and merged by name. `OVERHEAD_ORIGIN` (35 N, 45 E) is used unless the loaded scenario sets `space.origin`; the schema requires an origin whenever there are satellites.
+  - `spreadOrbit()` in `src/lib/assetFactory.ts` gives the n-th satellite created from one preset its own plane and phase, so a constellation is not a stack of identical orbits.
 - Viewer (`src/components/Viewer3D.tsx`):
   - Embeds `public/viewer.html` (served at `/viewer.html`) in an iframe and posts `minisim-replay` messages; it accepts only messages from its parent at the same origin.
   - Builds a **combined** replay shell containing BOTH:
@@ -65,12 +66,13 @@ a pass means the output did not move, not that the physics is right.
 
 ## Known open issues
 
-`F1`-`F11` and `S1` (the air-ground `satellites` mismatch) are listed in
-[ARCHITECTURE.md §7](ARCHITECTURE.md#7-known-open-issues). They are documented,
-**not fixed**, and each one changes run output, so do not "clean them up" as
-part of an unrelated task. Module boundaries and the reason for each layer are
-in [ARCHITECTURE.md §3](ARCHITECTURE.md#3-module-layout); request guards and
-their rationale are in §6.
+`F1`-`F11` and `S1` from the Phase 1 physics audit are **fixed**; the table in
+[ARCHITECTURE.md §7](ARCHITECTURE.md#7-known-open-issues) says what changed and
+which test covers each one. The section is still the first place to look before
+touching engine maths, because every one of them moved the golden baselines.
+Module boundaries and the reason for each layer are in
+[ARCHITECTURE.md §3](ARCHITECTURE.md#3-module-layout); request guards and their
+rationale are in §6.
 
 ## Next task
 Wire the first end-to-end LLM "compile scenario/asset from prompt/template" feature into UI/backend, plus a Generate Debrief button calling `/ai/debrief` and displaying the report. Read current repo files before editing.
