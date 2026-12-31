@@ -10,7 +10,10 @@
     "desktop": "electron electron/main.cjs",
     "desktop:dev": "cross-env ELECTRON_IS_DEV=1 electron electron/main.cjs",
     "lint": "eslint .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test:js": "node --import tsx --test tests/js/scenarioBuilder.test.ts tests/js/backend.test.ts",
+    "test:py": "python -m pytest tests -q",
+    "check": "npm run typecheck && npm run lint && npm run test:js && npm run test:py"
   },
   "dependencies": {
     "lucide-react": "^0.525.0",
@@ -29,6 +32,7 @@
     "eslint": "^9",
     "eslint-config-next": "^16.1.1",
     "tailwindcss": "^4",
+    "tsx": "^4.23.18",
     "typescript": "^5"
   }
 }

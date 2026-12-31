@@ -271,7 +271,9 @@ export function Viewer3D({ result, onReady }: Props) {
   );
 
   const shellRef = useRef(shell);
-  shellRef.current = shell;
+  useEffect(() => {
+    shellRef.current = shell;
+  }, [shell]);
 
   const postShell = useCallback((payload: any) => {
     const win = iframeRef.current?.contentWindow;

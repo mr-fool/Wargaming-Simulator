@@ -1,66 +1,70 @@
-"""Invariant tests for the Wargaming Simulator backend.
+"""Engine input checks and the Verify Mission entry point.
 
-Covers:
-- dt validation (added by the fix branch)
-- static checks that the two patches are present
-- best-effort smoke test for verify_mission.py
+Everything here tests observable behaviour of the engine or of the entry
+scripts. There are no checks on source text: a test that greps a file for a
+string passes as long as the string survives, whether or not the code works.
 """
 import json
-import os
-import subprocess
 import sys
-import tempfile
-from pathlib import Path
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[1]
-API = ROOT / "mini-services" / "minisim-api"
+import _harness
 
 
-def _run(script: str, payload: dict) -> dict:
-    with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
-        json.dump(payload, f)
-        path = f.name
-    try:
-        out = subprocess.run(
-            [sys.executable, str(API / script), path],
-            capture_output=True, text=True, check=False,
-            cwd=str(API),
-        )
-        return {"rc": out.returncode, "stdout": out.stdout, "stderr": out.stderr}
-    finally:
-        os.unlink(path)
+def _simulation_class():
+    """The engine's Simulation class, imported the way run_scenario.py does."""
+    sys.path.insert(0, str(_harness.API / "minisim_pkg"))
+    from minisim.sim import Simulation
+
+    return Simulation
 
 
 def test_invalid_dt_is_rejected():
-    sys.path.insert(0, str(API / "minisim_pkg"))
-    from minisim.sim import Simulation
+    Simulation = _simulation_class()
     for bad in (0, -1, float("nan"), float("inf"), -float("inf"), True, "2", None):
         with pytest.raises((ValueError, TypeError)):
             Simulation(dt=bad)
 
 
 def test_valid_dt_is_accepted():
-    sys.path.insert(0, str(API / "minisim_pkg"))
-    from minisim.sim import Simulation
+    Simulation = _simulation_class()
     for good in (1, 2, 2.0, 0.5):
         Simulation(dt=good)  # must not raise
 
 
-def test_index_ts_has_spawn_error_handling():
-    text = (API / "index.ts").read_text(encoding="utf-8")
-    assert "spawnErr" in text, "index.ts missing spawn error propagation"
-    assert "r.error" in text, "index.ts does not reference r.error"
+def test_run_rejects_invalid_dt_through_the_script():
+    """A bad dt must fail the run instead of producing a replay."""
+    scenario = {
+        "name": "bad-dt",
+        "dt": 0,
+        "end_time": 60,
+        "world": {"width": 300, "height": 200},
+        "platforms": [],
+    }
+    with pytest.raises(_harness.ScriptFailure) as excinfo:
+        _harness.run_script("run_scenario.py", {"scenario": scenario, "seed": 7})
+    assert "dt must be a positive finite number" in excinfo.value.stderr
 
 
-def test_sim_py_has_dt_guard():
-    text = (API / "minisim_pkg" / "minisim" / "sim.py").read_text(encoding="utf-8")
-    assert "dt must be a positive finite number" in text, "sim.py missing dt guard"
+def test_duplicate_platform_names_are_rejected():
+    scenario = {
+        "name": "dupes",
+        "dt": 2,
+        "end_time": 60,
+        "world": {"width": 300, "height": 200},
+        "platforms": [
+            {"name": "Same", "side": "blue", "pos": [10, 10]},
+            {"name": "Same", "side": "red", "pos": [20, 20]},
+        ],
+    }
+    with pytest.raises(_harness.ScriptFailure) as excinfo:
+        _harness.run_script("run_scenario.py", {"scenario": scenario, "seed": 7})
+    assert "duplicate platform name" in excinfo.value.stderr
 
 
-def test_verify_mission_smoke():
-    payload = {
+def _verify_payload() -> dict:
+    return {
         "scenario": {
             "domain": "space",
             "name": "verify",
@@ -76,7 +80,75 @@ def test_verify_mission_smoke():
         },
         "object": "Sat-1",
     }
-    result = _run("verify_mission.py", payload)
-    if "Traceback" in result["stderr"]:
-        pytest.skip(f"verify_mission schema mismatch: {result['stderr'][:200]}")
-    assert result["rc"] == 0, result["stderr"]
+
+
+def test_verify_mission_returns_a_plan_report():
+    """Verify Mission must answer with a JSON report for a valid plan.
+
+    This used to skip whenever Python printed a traceback, so a broken verify
+    path could pass forever. A traceback is a failure here.
+    """
+    result = _harness.run_script("verify_mission.py", _verify_payload())
+
+    assert result["ok"] is True
+    assert result["total_dv_kms"] == 0.0          # circularizing a circle is free
+    assert result["within_budget"] is True
+    assert result["budget_kms"] == 0.5
+    assert [row["label"] for row in result["rows"]] == ["circularize"]
+    assert result["initial_orbit"]["perigee_alt_km"] == pytest.approx(800.0)
+    assert result["final_orbit"]["perigee_alt_km"] == pytest.approx(800.0)
+
+
+def test_verify_mission_reports_an_affordable_plan():
+    """A plan that fits the budget reports the burn cost and spends it."""
+    payload = _verify_payload()
+    payload["scenario"]["objects"][0]["sequence"] = [
+        {"at": 0, "do": "change_inclination", "inc_deg": 55}
+    ]
+    payload["scenario"]["objects"][0]["dv_kms"] = 0.5
+    result = _harness.run_script("verify_mission.py", payload)
+
+    assert result["ok"] is True
+    assert result["rows"][0]["ok"] is True
+    # 2 * v * sin(delta_i / 2) at 800 km for a 2 degree plane change.
+    assert result["total_dv_kms"] == pytest.approx(0.26, abs=0.01)
+    assert result["total_dv_kms"] <= result["budget_kms"]
+
+
+def test_verify_mission_reports_an_unaffordable_plan():
+    """A burn the budget cannot pay for is reported as a failed row.
+
+    The engine aborts the burn instead of over-spending, so `total_dv_kms`
+    stays 0 and the failure lives in `rows[0]`. `within_budget` is computed
+    from fuel actually spent, so it stays true; the plan's `ok` is what says
+    the plan does not fly.
+    """
+    payload = _verify_payload()
+    payload["scenario"]["objects"][0]["sequence"] = [
+        {"at": 0, "do": "change_inclination", "inc_deg": 90}
+    ]
+    payload["scenario"]["objects"][0]["dv_kms"] = 0.01
+    result = _harness.run_script("verify_mission.py", payload)
+
+    assert result["ok"] is False
+    assert result["rows"][0]["ok"] is False
+    assert "lacks fuel" in result["rows"][0]["why"]
+    assert result["total_dv_kms"] == 0.0
+    assert result["rows"][0]["orbit_after"] is None
+
+
+def test_verify_mission_rejects_an_unknown_object():
+    payload = _verify_payload()
+    payload["object"] = "No-Such-Satellite"
+    with pytest.raises(_harness.ScriptFailure) as excinfo:
+        _harness.run_script("verify_mission.py", payload)
+    assert "is not in the scenario" in excinfo.value.stderr
+
+
+def test_run_output_is_one_json_object(bundled_runs):
+    """The backend parses stdout with JSON.parse, so a run must print exactly
+    one JSON object and nothing else."""
+    for name, result in bundled_runs.items():
+        assert isinstance(result, dict), name
+        assert result["domain"] in {"space", "air-ground"}, name
+        assert json.dumps(result), name
