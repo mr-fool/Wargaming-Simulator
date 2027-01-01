@@ -141,17 +141,21 @@ export function splitReasoning(raw: string): { reasoning: string; answer: string
   }
 
   if (blocks.length > 0) {
+    // A block left open after the last complete one is still reasoning, not
+    // part of the answer: <think>one</think><think>two must not answer with
+    // "<think>two".
+    const trailing = opens.find((open) => open.index >= cursor);
+    const end = trailing ? trailing.index : text.length;
     let answer = "";
     let at = 0;
     for (const block of blocks) {
       answer += text.slice(at, block.start);
       at = block.end;
     }
-    answer += text.slice(at);
-    const reasoning = blocks
-      .map((block) => block.body.trim())
-      .filter((body) => body !== "")
-      .join("\n");
+    answer += text.slice(at, end);
+    const parts = blocks.map((block) => block.body.trim());
+    if (trailing) parts.push(text.slice(trailing.index + trailing[0].length).trim());
+    const reasoning = parts.filter((body) => body !== "").join("\n");
     return { reasoning: reasoning.trim(), answer: answer.trim() };
   }
 

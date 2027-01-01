@@ -61,6 +61,7 @@ export default function Home() {
 
   // ---- load a scenario file into the editor ----
   async function loadScenario(name: string, list?: ScenarioSummary[]) {
+    resetDebrief();
     const currentPresets = useStore.getState().presets;
     try {
       const data =
@@ -97,7 +98,6 @@ export default function Home() {
         selectedId: loaded.selectedId,
       });
       setRunResult(null);
-      resetDebrief();
     } catch (e: unknown) {
       setBootError(e instanceof Error ? e.message : String(e));
     }
@@ -250,7 +250,10 @@ export default function Home() {
     if (runResult) {
       const r = runResult;
       if (r.domain === "space") {
-        return { text: `${r.name}: ${r.objects.length} objects · ${r.frames.length} frames · ${r.events.length} events`, color: "text-[#1f8a70]" };
+        const objects = Array.isArray(r.objects) ? r.objects.length : 0;
+        const frames = Array.isArray(r.frames) ? r.frames.length : 0;
+        const events = Array.isArray(r.events) ? r.events.length : 0;
+        return { text: `${r.name}: ${objects} objects · ${frames} frames · ${events} events`, color: "text-[#1f8a70]" };
       }
       const replay = r.replay;
       if (!replay) {

@@ -464,3 +464,12 @@ test("splitReasoning: a tag inside a JSON string is not a delimiter", () => {
   const raw = `{"note":"see ${CLOSE} here","orders":[]}`;
   assert.deepEqual(splitReasoning(raw), { reasoning: "", answer: raw });
 });
+
+test("splitReasoning: a trailing unterminated block is reasoning, not answer", () => {
+  const raw = `${OPEN}one${CLOSE}${OPEN}two`;
+  assert.deepEqual(splitReasoning(raw), { reasoning: "one\ntwo", answer: "" });
+
+  // The same with an answer between the blocks: only the answer survives.
+  const withAnswer = `${OPEN}one${CLOSE}final${OPEN}two`;
+  assert.deepEqual(splitReasoning(withAnswer), { reasoning: "one\ntwo", answer: "final" });
+});
