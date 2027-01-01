@@ -59,9 +59,21 @@ export default function Home() {
   const worldWidth = useStore((s) => s.worldWidth);
   const worldHeight = useStore((s) => s.worldHeight);
 
+  // Every /run carries a generation number. Bumping it makes a request that is
+  // still in flight stale, so its late reply is dropped instead of overwriting
+  // a scenario the user has changed since.
+  const runSeq = useRef(0);
+
+  const invalidateRun = useCallback(() => {
+    runSeq.current += 1;
+    setRunning(false); // the dropped reply will not clear this itself
+    setRunResult(null);
+    resetDebrief();
+  }, [setRunning, setRunResult, resetDebrief]);
+
   // ---- load a scenario file into the editor ----
   async function loadScenario(name: string, list?: ScenarioSummary[]) {
-    resetDebrief();
+    invalidateRun();
     const currentPresets = useStore.getState().presets;
     try {
       const data =
@@ -97,7 +109,6 @@ export default function Home() {
         spaceStations: loaded.spaceStations,
         selectedId: loaded.selectedId,
       });
-      setRunResult(null);
     } catch (e: unknown) {
       setBootError(e instanceof Error ? e.message : String(e));
     }
@@ -151,8 +162,7 @@ export default function Home() {
 
       // Adding a unit changes the scenario, so the previous replay no longer
       // describes what is on screen: clear it instead of leaving it running.
-      setRunResult(null);
-      resetDebrief();
+      invalidateRun();
     },
     [
       domain,
@@ -166,8 +176,7 @@ export default function Home() {
       spawnDistanceKm,
       worldWidth,
       worldHeight,
-      setRunResult,
-      resetDebrief,
+      invalidateRun,
     ],
   );
 
@@ -177,8 +186,7 @@ export default function Home() {
       setDomain(kind);
       setScenario(kind === "space" ? "new-space-scenario" : "new-battle-scenario", kind === "space" ? "New Space Scenario" : "New Battle Scenario");
       setWorld({ width: 300, height: 200, end_time: kind === "space" ? 7200 : 3600, dt: kind === "space" ? 10 : 2 });
-      setRunResult(null);
-      resetDebrief();
+      invalidateRun();
       useStore.setState({
         baseScenario: null,
         airUnits: [],
@@ -187,22 +195,26 @@ export default function Home() {
         selectedId: null,
       });
     },
-    [setDomain, setScenario, setWorld, setRunResult, resetDebrief],
+    [setDomain, setScenario, setWorld, invalidateRun],
   );
 
   // ---- run the current scenario ----
   const runScenario = useCallback(async () => {
+    const seq = runSeq.current + 1;
+    runSeq.current = seq;
     setRunning(true);
     setRunError(null);
     resetDebrief();
     try {
       const scn = buildCurrentScenario();
       const res = (await api.run({ scenario: scn, seed: 7 })) as RunResult;
+      if (seq !== runSeq.current) return; // the scenario changed while this ran
       setRunResult(res);
     } catch (e: unknown) {
+      if (seq !== runSeq.current) return;
       setRunError(e instanceof Error ? e.message : String(e));
     } finally {
-      setRunning(false);
+      if (seq === runSeq.current) setRunning(false);
     }
   }, [domain, scenarioName, spaceObjects, spaceStations, airUnits, setRunning, setRunError, setRunResult, resetDebrief]);
 
@@ -230,6 +242,23 @@ export default function Home() {
       if (seq === debriefSeq.current) setDebriefBusy(false);
     }
   }, [runResult]);
+
+  // The editor and the inspector write to the store directly (add, remove,
+  // edit, domain switch), so watch the scenario slices instead of threading a
+  // callback through every action: once any of them changes, the replay on
+  // screen no longer describes the scenario and is dropped.
+  useEffect(() => {
+    return useStore.subscribe((state, prev) => {
+      if (!state.runResult) return;
+      const changed =
+        state.domain !== prev.domain ||
+        state.scenarioName !== prev.scenarioName ||
+        state.airUnits !== prev.airUnits ||
+        state.spaceObjects !== prev.spaceObjects ||
+        state.spaceStations !== prev.spaceStations;
+      if (changed) invalidateRun();
+    });
+  }, [invalidateRun]);
 
   // ---- Enter key triggers Run (when not focused in an input) ----
   useEffect(() => {
