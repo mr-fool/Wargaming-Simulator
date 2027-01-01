@@ -262,6 +262,13 @@ export const aiRoutes: Route[] = [
           detail: "send result.replay.events (air-ground), result.events (space) or events",
         });
       }
+      if (facts.events.length === 0) {
+        return send(res, 400, {
+          error: "the event log is empty",
+          field: "result.events",
+          detail: "a debrief needs at least one event",
+        });
+      }
       const slice = facts.events.slice(0, MAX_EVENTS);
       const summary = {
         winner: facts.winner,
@@ -343,6 +350,20 @@ export const aiRoutes: Route[] = [
         }
         const proposed = reply.orders;
         const { orders, dropped } = validateOrders(proposed, input);
+        if (proposed.length === 0) {
+          return send(res, 502, {
+            error: "the model returned no orders",
+            reason: "empty_orders",
+          });
+        }
+        if (orders.length === 0) {
+          return send(res, 502, {
+            error: "every order the model returned was invalid",
+            reason: "all_orders_rejected",
+            dropped,
+          });
+        }
+
         send(res, 200, {
           reasoning,
           orders,

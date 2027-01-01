@@ -331,7 +331,11 @@ test("GET /ai/health reports the model server as down", async () => {
 });
 
 test("POST /ai/debrief answers 503 when the model server is down", async () => {
-  const response = await post("/ai/debrief", { result: { winner: "blue", events: [] } });
+  // A non-empty log is required before the model is called at all, so this has
+  // to carry one event: the empty-log 400 is covered in tests/js/ai.test.ts.
+  const response = await post("/ai/debrief", {
+    result: { winner: "blue", events: [[10, "KILL", "Blue-1 destroys Red-1"]] },
+  });
   assert.equal(response.status, 503);
   const body = (await response.json()) as any;
   assert.equal(body.error, "LLM unavailable");

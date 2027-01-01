@@ -80,7 +80,22 @@ async function waitForHealth(timeoutMs = 30000): Promise<void> {
   throw new Error(`backend did not answer /health in ${timeoutMs} ms\n${backendLog}`);
 }
 
+async function portIsTaken(): Promise<boolean> {
+  try {
+    const response = await fetch(`${BASE}/health`, { signal: AbortSignal.timeout(1000) });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
+
 before(async () => {
+  // Fail loudly instead of silently testing whatever already owns the port.
+  if (await portIsTaken()) {
+    throw new Error(
+      `something is already listening on ${BASE}. Stop it before running the tests.`,
+    );
+  }
   await startFakeLlama();
   backend = spawn(
     process.execPath,
@@ -239,7 +254,7 @@ test("commander: units are normalised from pos[0]/pos[1] and the template", asyn
 });
 
 test("commander: detections are normalised and unusable ones are counted", async () => {
-  reply = JSON.stringify({ orders: [] });
+  reply = JSON.stringify({ orders: [{ callsign: "Red-1", action: "hold" }] });
   prompts = [];
   const res = await post("/ai/commander", {
     scenario: commanderScenario(),
@@ -400,4 +415,52 @@ test("debrief: a whitespace-only reply is a 502", async () => {
   });
   assert.equal(res.status, 502);
   assert.equal(res.body.reason, "empty_report");
+});
+
+// ---- P2 round 2 ------------------------------------------------------------
+
+test("debrief: an empty event array is a 400 and never reaches the model", async () => {
+  prompts = [];
+  const bodies = [
+    { result: { events: [] } },
+    { result: { replay: { winner: "red", events: [] } } },
+  ];
+  for (const body of bodies) {
+    const res = await post("/ai/debrief", body);
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(res.body.field, "result.events", JSON.stringify(body));
+  }
+  assert.equal(prompts.length, 0, "an empty battle must not be sent to the model");
+});
+
+test("commander: an empty orders array is a 502", async () => {
+  reply = JSON.stringify({ orders: [] });
+  const res = await post("/ai/commander", { scenario: commanderScenario() });
+  assert.equal(res.status, 502);
+  assert.equal(res.body.reason, "empty_orders");
+});
+
+test("commander: every order rejected is a 502 that reports why", async () => {
+  reply = JSON.stringify({
+    orders: [
+      { callsign: "Nobody", action: "hold" },
+      { callsign: "Red-1", action: "nuke" },
+    ],
+  });
+  const res = await post("/ai/commander", { scenario: commanderScenario() });
+  assert.equal(res.status, 502);
+  assert.equal(res.body.reason, "all_orders_rejected");
+  assert.equal(res.body.dropped.length, 2);
+});
+
+test("splitReasoning: multiple complete blocks are all stripped", () => {
+  const raw = `${OPEN}first${CLOSE}${OPEN}second${CLOSE}{"orders":[]}`;
+  const { reasoning, answer } = splitReasoning(raw);
+  assert.equal(reasoning, "first\nsecond");
+  assert.equal(answer, '{"orders":[]}');
+});
+
+test("splitReasoning: a tag inside a JSON string is not a delimiter", () => {
+  const raw = `{"note":"see ${CLOSE} here","orders":[]}`;
+  assert.deepEqual(splitReasoning(raw), { reasoning: "", answer: raw });
 });

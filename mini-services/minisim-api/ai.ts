@@ -56,10 +56,44 @@ const OPEN_TAG = /<think\b[^>]*>/gi;
 const CLOSE_TAG = /<\/think\s*>/gi;
 
 /**
- * A tag inside a quoted JSON string is data, not a delimiter: a reply like
- * {"note":"</think"} must not be cut in half.
+ * Mark every character that sits inside a JSON string literal, so a tag quoted
+ * in data -- {"note":"</think"} -- is never read as a delimiter. A quote only
+ * opens a string inside {...} or [...], so quotes in prose are ignored.
  */
-function isQuotedTag(text: string, index: number, length: number): boolean {
+function stringMask(text: string): boolean[] {
+  const mask = new Array<boolean>(text.length).fill(false);
+  let inString = false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      mask[i] = true;
+      if (ch === "\\") {
+        if (i + 1 < text.length) {
+          mask[i + 1] = true;
+          i += 1;
+        }
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"' && depth > 0) {
+      inString = true;
+      mask[i] = true;
+      continue;
+    }
+    if (ch === "{" || ch === "[") depth += 1;
+    else if ((ch === "}" || ch === "]") && depth > 0) depth -= 1;
+  }
+  return mask;
+}
+
+function tagIsData(text: string, mask: boolean[], index: number, length: number): boolean {
+  for (let i = index; i < index + length; i += 1) {
+    if (mask[i]) return true;
+  }
+  // Also treat a tag wedged between quotes as data.
   let before = index - 1;
   while (before >= 0 && /\s/.test(text[before])) before -= 1;
   let after = index + length;
@@ -67,44 +101,70 @@ function isQuotedTag(text: string, index: number, length: number): boolean {
   return text[before] === '"' || text[after] === '"';
 }
 
-function firstUnquotedTag(pattern: RegExp, text: string): RegExpExecArray | null {
+/** Every match of a tag that is not quoted data. */
+function unquotedTags(pattern: RegExp, text: string, mask: boolean[]): RegExpExecArray[] {
+  const found: RegExpExecArray[] = [];
   pattern.lastIndex = 0;
   let match: RegExpExecArray | null;
   while ((match = pattern.exec(text)) !== null) {
-    if (!isQuotedTag(text, match.index, match[0].length)) return match;
+    if (!tagIsData(text, mask, match.index, match[0].length)) found.push(match);
   }
-  return null;
+  return found;
 }
 
 /**
  * Split a raw reply into its reasoning and its answer.
  *
- * DeepSeek-R1-style models either emit a complete <think block with its closing
- * tag, or only the closing tag, because llama.cpp's chat template puts the
- * opening tag in the prompt and the reply starts inside the reasoning. Both
- * have to work, and a bare "think" must never match the tail of the closing
- * tag, so every pattern is anchored on the angle bracket.
- *
- * A tag quoted inside a JSON string is data, not a delimiter, so it is
- * skipped rather than ending the reasoning block.
+ * DeepSeek-R1-style models either emit complete reasoning blocks, or only the
+ * closing tag, because llama.cpp's chat template puts the opening tag in the
+ * prompt and the reply starts inside the reasoning. Every complete block is
+ * removed from the answer, so repeated blocks cannot leak their text through.
  */
 export function splitReasoning(raw: string): { reasoning: string; answer: string } {
   const text = typeof raw === "string" ? raw : "";
-  const open = firstUnquotedTag(OPEN_TAG, text);
-  const close = firstUnquotedTag(CLOSE_TAG, text);
-  if (open && close && (close.index ?? 0) > (open.index ?? 0)) {
-    const reasoning = text.slice((open.index ?? 0) + open[0].length, close.index);
-    const answer = text.slice((close.index ?? 0) + close[0].length);
+  const mask = stringMask(text);
+  const opens = unquotedTags(OPEN_TAG, text, mask);
+  const closes = unquotedTags(CLOSE_TAG, text, mask);
+
+  const blocks: { start: number; end: number; body: string }[] = [];
+  let cursor = 0;
+  for (const open of opens) {
+    if (open.index < cursor) continue;
+    const close = closes.find((candidate) => candidate.index > open.index);
+    if (!close) break;
+    blocks.push({
+      start: open.index,
+      end: close.index + close[0].length,
+      body: text.slice(open.index + open[0].length, close.index),
+    });
+    cursor = close.index + close[0].length;
+  }
+
+  if (blocks.length > 0) {
+    let answer = "";
+    let at = 0;
+    for (const block of blocks) {
+      answer += text.slice(at, block.start);
+      at = block.end;
+    }
+    answer += text.slice(at);
+    const reasoning = blocks
+      .map((block) => block.body.trim())
+      .filter((body) => body !== "")
+      .join("\n");
     return { reasoning: reasoning.trim(), answer: answer.trim() };
   }
-  if (close) {
-    const reasoning = text.slice(0, close.index);
-    const answer = text.slice((close.index ?? 0) + close[0].length);
-    return { reasoning: reasoning.trim(), answer: answer.trim() };
+
+  if (closes.length > 0) {
+    const close = closes[0];
+    return {
+      reasoning: text.slice(0, close.index).trim(),
+      answer: text.slice(close.index + close[0].length).trim(),
+    };
   }
-  if (open) {
-    // Unterminated: the model never stopped thinking, so there is no answer.
-    return { reasoning: text.slice((open.index ?? 0) + open[0].length).trim(), answer: "" };
+  if (opens.length > 0) {
+    const open = opens[0];
+    return { reasoning: text.slice(open.index + open[0].length).trim(), answer: "" };
   }
   return { reasoning: "", answer: text.trim() };
 }

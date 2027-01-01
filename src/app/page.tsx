@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { api } from "@/lib/api";
 import { useStore, uid } from "@/lib/store";
 import { buildCurrentScenario } from "@/lib/scenarioBuilder";
@@ -21,6 +21,16 @@ export default function Home() {
   const [debrief, setDebrief] = useState<{ report: string; event_count: number } | null>(null);
   const [debriefBusy, setDebriefBusy] = useState(false);
   const [debriefError, setDebriefError] = useState<string | null>(null);
+  // Every request carries a sequence number: a reply from an older run (or an
+  // older click) must not overwrite what is on screen now.
+  const debriefSeq = useRef(0);
+
+  const resetDebrief = useCallback(() => {
+    debriefSeq.current += 1;
+    setDebrief(null);
+    setDebriefError(null);
+    setDebriefBusy(false);
+  }, []);
 
   // spawn distance from battlefield center for new air/ground assets (km)
   const [spawnDistanceKm, setSpawnDistanceKm] = useState(80);
@@ -87,6 +97,7 @@ export default function Home() {
         selectedId: loaded.selectedId,
       });
       setRunResult(null);
+      resetDebrief();
     } catch (e: unknown) {
       setBootError(e instanceof Error ? e.message : String(e));
     }
@@ -160,6 +171,7 @@ export default function Home() {
       setScenario(kind === "space" ? "new-space-scenario" : "new-battle-scenario", kind === "space" ? "New Space Scenario" : "New Battle Scenario");
       setWorld({ width: 300, height: 200, end_time: kind === "space" ? 7200 : 3600, dt: kind === "space" ? 10 : 2 });
       setRunResult(null);
+      resetDebrief();
       useStore.setState({
         baseScenario: null,
         airUnits: [],
@@ -168,15 +180,14 @@ export default function Home() {
         selectedId: null,
       });
     },
-    [setDomain, setScenario, setWorld, setRunResult],
+    [setDomain, setScenario, setWorld, setRunResult, resetDebrief],
   );
 
   // ---- run the current scenario ----
   const runScenario = useCallback(async () => {
     setRunning(true);
     setRunError(null);
-    setDebrief(null);
-    setDebriefError(null);
+    resetDebrief();
     try {
       const scn = buildCurrentScenario();
       const res = (await api.run({ scenario: scn, seed: 7 })) as RunResult;
@@ -186,15 +197,18 @@ export default function Home() {
     } finally {
       setRunning(false);
     }
-  }, [domain, scenarioName, spaceObjects, spaceStations, airUnits, setRunning, setRunError, setRunResult]);
+  }, [domain, scenarioName, spaceObjects, spaceStations, airUnits, setRunning, setRunError, setRunResult, resetDebrief]);
 
   // ---- ask the local model for a debrief of the last run ----
   const generateDebrief = useCallback(async () => {
     if (!runResult) return;
+    const seq = debriefSeq.current + 1;
+    debriefSeq.current = seq;
     setDebriefBusy(true);
     setDebriefError(null);
     try {
       const res = await api.debrief(runResult);
+      if (seq !== debriefSeq.current) return; // a newer run or click superseded this
       const report = res.report.trim();
       if (!report) {
         setDebrief(null);
@@ -203,9 +217,10 @@ export default function Home() {
         setDebrief({ report, event_count: res.event_count });
       }
     } catch (e: unknown) {
+      if (seq !== debriefSeq.current) return;
       setDebriefError(e instanceof Error ? e.message : String(e));
     } finally {
-      setDebriefBusy(false);
+      if (seq === debriefSeq.current) setDebriefBusy(false);
     }
   }, [runResult]);
 
@@ -237,7 +252,14 @@ export default function Home() {
       if (r.domain === "space") {
         return { text: `${r.name}: ${r.objects.length} objects · ${r.frames.length} frames · ${r.events.length} events`, color: "text-[#1f8a70]" };
       }
-      return { text: `${r.replay.name}: winner=${r.replay.winner ?? "—"} · ${r.replay.platforms.length} units · ${r.replay.events.length} events`, color: "text-[#1f8a70]" };
+      const replay = r.replay;
+      if (!replay) {
+        return { text: "run result is malformed: no replay block", color: "text-[#e0524a]" };
+      }
+      const units = Array.isArray(replay.platforms) ? replay.platforms.length : 0;
+      const events = Array.isArray(replay.events) ? replay.events.length : 0;
+      const label = typeof replay.name === "string" && replay.name !== "" ? replay.name : "air-ground";
+      return { text: `${label}: winner=${replay.winner ?? "—"} · ${units} units · ${events} events`, color: "text-[#1f8a70]" };
     }
     return { text: `scenario: ${scenarioName} — press Run (or Enter) to simulate`, color: "text-[#7a8699]" };
   }, [bootError, scenariosLoading, isRunning, runError, runResult, scenarioName]);
@@ -322,10 +344,7 @@ export default function Home() {
               <div className="flex items-center justify-between mb-1.5">
                 <span className="font-semibold text-[#f5b73d]">After-action report</span>
                 <button
-                  onClick={() => {
-                    setDebrief(null);
-                    setDebriefError(null);
-                  }}
+                  onClick={() => resetDebrief()}
                   className="text-[#7a8699] hover:text-[#d6dde8]"
                   title="Close"
                 >
