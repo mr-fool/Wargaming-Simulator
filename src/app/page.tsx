@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState, useCallback, useMemo } from "react";
+import { useEffect, useState, useCallback, useMemo, useRef } from "react";
 import { api } from "@/lib/api";
 import { useStore, uid } from "@/lib/store";
 import { buildCurrentScenario } from "@/lib/scenarioBuilder";
@@ -10,12 +10,27 @@ import { ProjectTree } from "@/components/ProjectTree";
 import { Editor } from "@/components/Editor";
 import { Viewer3D } from "@/components/Viewer3D";
 import AISettings from "@/components/AISettings";
-import { Play, Loader2, AlertTriangle } from "lucide-react";
+import { Play, Loader2, AlertTriangle, FileText } from "lucide-react";
 
 export default function Home() {
   const [scenarios, setScenarios] = useState<ScenarioSummary[]>([]);
   const [scenariosLoading, setScenariosLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+
+  // ---- after-action report (local model, optional) ----
+  const [debrief, setDebrief] = useState<{ report: string; event_count: number } | null>(null);
+  const [debriefBusy, setDebriefBusy] = useState(false);
+  const [debriefError, setDebriefError] = useState<string | null>(null);
+  // Every request carries a sequence number: a reply from an older run (or an
+  // older click) must not overwrite what is on screen now.
+  const debriefSeq = useRef(0);
+
+  const resetDebrief = useCallback(() => {
+    debriefSeq.current += 1;
+    setDebrief(null);
+    setDebriefError(null);
+    setDebriefBusy(false);
+  }, []);
 
   // spawn distance from battlefield center for new air/ground assets (km)
   const [spawnDistanceKm, setSpawnDistanceKm] = useState(80);
@@ -46,6 +61,7 @@ export default function Home() {
 
   // ---- load a scenario file into the editor ----
   async function loadScenario(name: string, list?: ScenarioSummary[]) {
+    resetDebrief();
     const currentPresets = useStore.getState().presets;
     try {
       const data =
@@ -155,6 +171,7 @@ export default function Home() {
       setScenario(kind === "space" ? "new-space-scenario" : "new-battle-scenario", kind === "space" ? "New Space Scenario" : "New Battle Scenario");
       setWorld({ width: 300, height: 200, end_time: kind === "space" ? 7200 : 3600, dt: kind === "space" ? 10 : 2 });
       setRunResult(null);
+      resetDebrief();
       useStore.setState({
         baseScenario: null,
         airUnits: [],
@@ -163,13 +180,14 @@ export default function Home() {
         selectedId: null,
       });
     },
-    [setDomain, setScenario, setWorld, setRunResult],
+    [setDomain, setScenario, setWorld, setRunResult, resetDebrief],
   );
 
   // ---- run the current scenario ----
   const runScenario = useCallback(async () => {
     setRunning(true);
     setRunError(null);
+    resetDebrief();
     try {
       const scn = buildCurrentScenario();
       const res = (await api.run({ scenario: scn, seed: 7 })) as RunResult;
@@ -179,7 +197,32 @@ export default function Home() {
     } finally {
       setRunning(false);
     }
-  }, [domain, scenarioName, spaceObjects, spaceStations, airUnits, setRunning, setRunError, setRunResult]);
+  }, [domain, scenarioName, spaceObjects, spaceStations, airUnits, setRunning, setRunError, setRunResult, resetDebrief]);
+
+  // ---- ask the local model for a debrief of the last run ----
+  const generateDebrief = useCallback(async () => {
+    if (!runResult) return;
+    const seq = debriefSeq.current + 1;
+    debriefSeq.current = seq;
+    setDebriefBusy(true);
+    setDebriefError(null);
+    try {
+      const res = await api.debrief(runResult);
+      if (seq !== debriefSeq.current) return; // a newer run or click superseded this
+      const report = res.report.trim();
+      if (!report) {
+        setDebrief(null);
+        setDebriefError("The model returned an empty report. Try again.");
+      } else {
+        setDebrief({ report, event_count: res.event_count });
+      }
+    } catch (e: unknown) {
+      if (seq !== debriefSeq.current) return;
+      setDebriefError(e instanceof Error ? e.message : String(e));
+    } finally {
+      if (seq === debriefSeq.current) setDebriefBusy(false);
+    }
+  }, [runResult]);
 
   // ---- Enter key triggers Run (when not focused in an input) ----
   useEffect(() => {
@@ -207,9 +250,19 @@ export default function Home() {
     if (runResult) {
       const r = runResult;
       if (r.domain === "space") {
-        return { text: `${r.name}: ${r.objects.length} objects · ${r.frames.length} frames · ${r.events.length} events`, color: "text-[#1f8a70]" };
+        const objects = Array.isArray(r.objects) ? r.objects.length : 0;
+        const frames = Array.isArray(r.frames) ? r.frames.length : 0;
+        const events = Array.isArray(r.events) ? r.events.length : 0;
+        return { text: `${r.name}: ${objects} objects · ${frames} frames · ${events} events`, color: "text-[#1f8a70]" };
       }
-      return { text: `${r.replay.name}: winner=${r.replay.winner ?? "—"} · ${r.replay.platforms.length} units · ${r.replay.events.length} events`, color: "text-[#1f8a70]" };
+      const replay = r.replay;
+      if (!replay) {
+        return { text: "run result is malformed: no replay block", color: "text-[#e0524a]" };
+      }
+      const units = Array.isArray(replay.platforms) ? replay.platforms.length : 0;
+      const events = Array.isArray(replay.events) ? replay.events.length : 0;
+      const label = typeof replay.name === "string" && replay.name !== "" ? replay.name : "air-ground";
+      return { text: `${label}: winner=${replay.winner ?? "—"} · ${units} units · ${events} events`, color: "text-[#1f8a70]" };
     }
     return { text: `scenario: ${scenarioName} — press Run (or Enter) to simulate`, color: "text-[#7a8699]" };
   }, [bootError, scenariosLoading, isRunning, runError, runResult, scenarioName]);
@@ -262,6 +315,15 @@ export default function Home() {
             {isRunning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
             {isRunning ? "Running…" : "Run"}
           </button>
+          <button
+            onClick={() => void generateDebrief()}
+            disabled={!runResult || debriefBusy}
+            className="flex items-center gap-1.5 px-3 py-1 rounded border border-[#243049] text-[#d6dde8] text-[11px] hover:border-[#f5b73d] disabled:opacity-40 disabled:hover:border-[#243049]"
+            title="Ask the local model for an after-action report on this run"
+          >
+            {debriefBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3" />}
+            {debriefBusy ? "Debriefing…" : "Debrief"}
+          </button>
         </div>
       </header>
 
@@ -280,6 +342,30 @@ export default function Home() {
         {/* center: 3D viewer (embedded original minisim Replay) */}
         <main className="relative bg-[#05080f] grid-bg min-h-0">
           <Viewer3D result={runResult} />
+          {(debrief || debriefError || debriefBusy) && (
+            <div className="absolute left-3 bottom-3 w-[420px] max-h-[50%] overflow-auto rounded border border-[#243049] bg-[#0f1320]/95 p-3 text-[11px] shadow-xl">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="font-semibold text-[#f5b73d]">After-action report</span>
+                <button
+                  onClick={() => resetDebrief()}
+                  className="text-[#7a8699] hover:text-[#d6dde8]"
+                  title="Close"
+                >
+                  close
+                </button>
+              </div>
+              {debriefBusy && <div className="text-[#7a8699]">asking the local model…</div>}
+              {debriefError && <div className="text-[#e06c75]">{debriefError}</div>}
+              {debrief && (
+                <>
+                  <div className="whitespace-pre-wrap leading-relaxed">{debrief.report}</div>
+                  <div className="mt-2 text-[10px] text-[#7a8699]">
+                    summarised {debrief.event_count} events
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           {isRunning && (
             <div className="absolute inset-0 bg-[#0b0f1a]/60 flex items-center justify-center pointer-events-none">
               <div className="text-center">

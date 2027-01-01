@@ -52,16 +52,151 @@ export async function chatRaw(opts: ChatOpts): Promise<string> {
   return (j.choices?.[0]?.message?.content ?? "").trim();
 }
 
-/** Reply with the <think> reasoning stripped out (final answer only). */
-export async function chat(opts: ChatOpts): Promise<string> {
-  const raw = await chatRaw(opts);
-  return raw.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+const OPEN_TAG = /<think\b[^>]*>/gi;
+const CLOSE_TAG = /<\/think\s*>/gi;
+
+/**
+ * Mark every character that sits inside a JSON string literal, so a tag quoted
+ * in data -- {"note":"</think"} -- is never read as a delimiter. A quote only
+ * opens a string inside {...} or [...], so quotes in prose are ignored.
+ */
+function stringMask(text: string): boolean[] {
+  const mask = new Array<boolean>(text.length).fill(false);
+  let inString = false;
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (inString) {
+      mask[i] = true;
+      if (ch === "\\") {
+        if (i + 1 < text.length) {
+          mask[i + 1] = true;
+          i += 1;
+        }
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"' && depth > 0) {
+      inString = true;
+      mask[i] = true;
+      continue;
+    }
+    if (ch === "{" || ch === "[") depth += 1;
+    else if ((ch === "}" || ch === "]") && depth > 0) depth -= 1;
+  }
+  return mask;
 }
 
-/** Pull the first JSON object out of a model reply (fenced or bare). */
+function tagIsData(text: string, mask: boolean[], index: number, length: number): boolean {
+  for (let i = index; i < index + length; i += 1) {
+    if (mask[i]) return true;
+  }
+  // Also treat a tag wedged between quotes as data.
+  let before = index - 1;
+  while (before >= 0 && /\s/.test(text[before])) before -= 1;
+  let after = index + length;
+  while (after < text.length && /\s/.test(text[after])) after += 1;
+  return text[before] === '"' || text[after] === '"';
+}
+
+/** Every match of a tag that is not quoted data. */
+function unquotedTags(pattern: RegExp, text: string, mask: boolean[]): RegExpExecArray[] {
+  const found: RegExpExecArray[] = [];
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    if (!tagIsData(text, mask, match.index, match[0].length)) found.push(match);
+  }
+  return found;
+}
+
+/**
+ * Split a raw reply into its reasoning and its answer.
+ *
+ * DeepSeek-R1-style models either emit complete reasoning blocks, or only the
+ * closing tag, because llama.cpp's chat template puts the opening tag in the
+ * prompt and the reply starts inside the reasoning. Every complete block is
+ * removed from the answer, so repeated blocks cannot leak their text through.
+ */
+export function splitReasoning(raw: string): { reasoning: string; answer: string } {
+  const text = typeof raw === "string" ? raw : "";
+  const mask = stringMask(text);
+  const opens = unquotedTags(OPEN_TAG, text, mask);
+  const closes = unquotedTags(CLOSE_TAG, text, mask);
+
+  const blocks: { start: number; end: number; body: string }[] = [];
+  let cursor = 0;
+  for (const open of opens) {
+    if (open.index < cursor) continue;
+    const close = closes.find((candidate) => candidate.index > open.index);
+    if (!close) break;
+    blocks.push({
+      start: open.index,
+      end: close.index + close[0].length,
+      body: text.slice(open.index + open[0].length, close.index),
+    });
+    cursor = close.index + close[0].length;
+  }
+
+  if (blocks.length > 0) {
+    // A block left open after the last complete one is still reasoning, not
+    // part of the answer: <think>one</think><think>two must not answer with
+    // "<think>two".
+    const trailing = opens.find((open) => open.index >= cursor);
+    const end = trailing ? trailing.index : text.length;
+    let answer = "";
+    let at = 0;
+    for (const block of blocks) {
+      answer += text.slice(at, block.start);
+      at = block.end;
+    }
+    answer += text.slice(at, end);
+    const parts = blocks.map((block) => block.body.trim());
+    if (trailing) parts.push(text.slice(trailing.index + trailing[0].length).trim());
+    const reasoning = parts.filter((body) => body !== "").join("\n");
+    return { reasoning: reasoning.trim(), answer: answer.trim() };
+  }
+
+  if (closes.length > 0) {
+    const close = closes[0];
+    return {
+      reasoning: text.slice(0, close.index).trim(),
+      answer: text.slice(close.index + close[0].length).trim(),
+    };
+  }
+  if (opens.length > 0) {
+    const open = opens[0];
+    return { reasoning: text.slice(open.index + open[0].length).trim(), answer: "" };
+  }
+  return { reasoning: "", answer: text.trim() };
+}
+
+/** Reply with the reasoning stripped out (final answer only). */
+export async function chat(opts: ChatOpts): Promise<string> {
+  return splitReasoning(await chatRaw(opts)).answer;
+}
+
+/**
+ * Pull the first JSON object out of a model reply (fenced or bare).
+ * Reasoning is removed first, so a schema quoted inside a reasoning block can
+ * never be mistaken for the answer.
+ */
 export function extractJson(text: string): any {
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidate = fence ? fence[1] : text;
+  // A whole reply that is already one JSON value needs no reasoning split:
+  // it may legitimately contain a reasoning tag inside a string.
+  const whole = (typeof text === "string" ? text : "").trim();
+  if (whole.startsWith("{")) {
+    try {
+      return JSON.parse(whole);
+    } catch {
+      // not a single object: fall through to the slice below
+    }
+  }
+  const answer = splitReasoning(text).answer;
+  const fence = answer.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fence ? fence[1] : answer;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1) throw new Error("no JSON object in model output");
