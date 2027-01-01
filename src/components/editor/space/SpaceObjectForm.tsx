@@ -26,7 +26,8 @@ export function SpaceObjectForm({
   const [verifying, setVerifying] = useState(false);
   const [verifyError, setVerifyError] = useState<string | null>(null);
 
-  const orbit = obj.orbit;
+  // A hand-written or scratch object may arrive without orbit/sequence fields.
+  const orbit = obj.orbit ?? {};
 
   async function doVerify() {
     setVerifying(true);

@@ -148,6 +148,11 @@ export default function Home() {
         addSpaceStation(created.station);
         useStore.setState({ selectedId: created.station.id });
       }
+
+      // Adding a unit changes the scenario, so the previous replay no longer
+      // describes what is on screen: clear it instead of leaving it running.
+      setRunResult(null);
+      resetDebrief();
     },
     [
       domain,
@@ -161,6 +166,8 @@ export default function Home() {
       spawnDistanceKm,
       worldWidth,
       worldHeight,
+      setRunResult,
+      resetDebrief,
     ],
   );
 

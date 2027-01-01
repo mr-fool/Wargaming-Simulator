@@ -70,7 +70,8 @@ export function ProjectTree({ scenarios, onPickScenario, onAddAsset, onNewScenar
         </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto scroll-thin p-2 space-y-3">
+            {/* pb-16 keeps the last rows clear of the Next.js dev indicator (bottom-left). */}
+      <div className="flex-1 overflow-y-auto scroll-thin p-2 pb-16 space-y-3">
         {/* Scenarios section */}
         <Section
           icon={openSections.scenarios ? <FolderOpen className="w-3 h-3" /> : <Folder className="w-3 h-3" />}

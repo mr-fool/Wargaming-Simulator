@@ -10,7 +10,7 @@ export function MissionSequenceEditor({
   obj: ReturnType<typeof useStore.getState>["spaceObjects"][number];
 }) {
   const update = useStore((s) => s.updateSpaceObject);
-  const seq = obj.sequence;
+  const seq = Array.isArray(obj.sequence) ? obj.sequence : [];
 
   function addStep(kind: string) {
     const baseStep: Record<string, unknown> = { do: kind, at: (seq[seq.length - 1]?.at as number ?? 0) + 300 };
@@ -29,7 +29,7 @@ export function MissionSequenceEditor({
     }
     update(obj.id, { sequence: [...seq, baseStep] });
   }
-  const orbitInc = obj.orbit.inc_deg ?? 0;
+  const orbitInc = obj.orbit?.inc_deg ?? 0;
 
   function patchStep(i: number, patch: Record<string, unknown>) {
     const next = seq.map((s, j) => (i === j ? { ...s, ...patch } : s));
