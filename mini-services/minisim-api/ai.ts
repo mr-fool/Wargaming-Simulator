@@ -52,16 +52,50 @@ export async function chatRaw(opts: ChatOpts): Promise<string> {
   return (j.choices?.[0]?.message?.content ?? "").trim();
 }
 
-/** Reply with the <think> reasoning stripped out (final answer only). */
-export async function chat(opts: ChatOpts): Promise<string> {
-  const raw = await chatRaw(opts);
-  return raw.replace(/<think>[\s\S]*?<\/think>/g, "").trim();
+/**
+ * Split a raw reply into its reasoning and its answer.
+ *
+ * DeepSeek-R1-style models either emit a complete <think block with its closing
+ * tag, or only the closing tag, because llama.cpp's chat template puts the
+ * opening tag in the prompt and the reply starts inside the reasoning. Both
+ * have to work, and a bare "think" must never match the tail of the closing
+ * tag, so every pattern is anchored on the angle bracket.
+ */
+export function splitReasoning(raw: string): { reasoning: string; answer: string } {
+  const text = typeof raw === "string" ? raw : "";
+  const open = /<think\b[^>]*>/i.exec(text);
+  const close = /<\/think\s*>/i.exec(text);
+  if (open && close && (close.index ?? 0) > (open.index ?? 0)) {
+    const reasoning = text.slice((open.index ?? 0) + open[0].length, close.index);
+    const answer = text.slice((close.index ?? 0) + close[0].length);
+    return { reasoning: reasoning.trim(), answer: answer.trim() };
+  }
+  if (close) {
+    const reasoning = text.slice(0, close.index);
+    const answer = text.slice((close.index ?? 0) + close[0].length);
+    return { reasoning: reasoning.trim(), answer: answer.trim() };
+  }
+  if (open) {
+    // Unterminated: the model never stopped thinking, so there is no answer.
+    return { reasoning: text.slice((open.index ?? 0) + open[0].length).trim(), answer: "" };
+  }
+  return { reasoning: "", answer: text.trim() };
 }
 
-/** Pull the first JSON object out of a model reply (fenced or bare). */
+/** Reply with the reasoning stripped out (final answer only). */
+export async function chat(opts: ChatOpts): Promise<string> {
+  return splitReasoning(await chatRaw(opts)).answer;
+}
+
+/**
+ * Pull the first JSON object out of a model reply (fenced or bare).
+ * Reasoning is removed first, so a schema quoted inside a reasoning block can
+ * never be mistaken for the answer.
+ */
 export function extractJson(text: string): any {
-  const fence = text.match(/```(?:json)?\s*([\s\S]*?)```/);
-  const candidate = fence ? fence[1] : text;
+  const answer = splitReasoning(text).answer;
+  const fence = answer.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fence ? fence[1] : answer;
   const start = candidate.indexOf("{");
   const end = candidate.lastIndexOf("}");
   if (start === -1 || end === -1) throw new Error("no JSON object in model output");

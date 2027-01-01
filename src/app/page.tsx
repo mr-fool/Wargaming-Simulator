@@ -10,12 +10,17 @@ import { ProjectTree } from "@/components/ProjectTree";
 import { Editor } from "@/components/Editor";
 import { Viewer3D } from "@/components/Viewer3D";
 import AISettings from "@/components/AISettings";
-import { Play, Loader2, AlertTriangle } from "lucide-react";
+import { Play, Loader2, AlertTriangle, FileText } from "lucide-react";
 
 export default function Home() {
   const [scenarios, setScenarios] = useState<ScenarioSummary[]>([]);
   const [scenariosLoading, setScenariosLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+
+  // ---- after-action report (local model, optional) ----
+  const [debrief, setDebrief] = useState<{ report: string; event_count: number } | null>(null);
+  const [debriefBusy, setDebriefBusy] = useState(false);
+  const [debriefError, setDebriefError] = useState<string | null>(null);
 
   // spawn distance from battlefield center for new air/ground assets (km)
   const [spawnDistanceKm, setSpawnDistanceKm] = useState(80);
@@ -170,6 +175,8 @@ export default function Home() {
   const runScenario = useCallback(async () => {
     setRunning(true);
     setRunError(null);
+    setDebrief(null);
+    setDebriefError(null);
     try {
       const scn = buildCurrentScenario();
       const res = (await api.run({ scenario: scn, seed: 7 })) as RunResult;
@@ -180,6 +187,21 @@ export default function Home() {
       setRunning(false);
     }
   }, [domain, scenarioName, spaceObjects, spaceStations, airUnits, setRunning, setRunError, setRunResult]);
+
+  // ---- ask the local model for a debrief of the last run ----
+  const generateDebrief = useCallback(async () => {
+    if (!runResult) return;
+    setDebriefBusy(true);
+    setDebriefError(null);
+    try {
+      const res = await api.debrief(runResult);
+      setDebrief({ report: res.report, event_count: res.event_count });
+    } catch (e: unknown) {
+      setDebriefError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setDebriefBusy(false);
+    }
+  }, [runResult]);
 
   // ---- Enter key triggers Run (when not focused in an input) ----
   useEffect(() => {
@@ -262,6 +284,15 @@ export default function Home() {
             {isRunning ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
             {isRunning ? "Running…" : "Run"}
           </button>
+          <button
+            onClick={() => void generateDebrief()}
+            disabled={!runResult || debriefBusy}
+            className="flex items-center gap-1.5 px-3 py-1 rounded border border-[#243049] text-[#d6dde8] text-[11px] hover:border-[#f5b73d] disabled:opacity-40 disabled:hover:border-[#243049]"
+            title="Ask the local model for an after-action report on this run"
+          >
+            {debriefBusy ? <Loader2 className="w-3 h-3 animate-spin" /> : <FileText className="w-3 h-3" />}
+            {debriefBusy ? "Debriefing…" : "Debrief"}
+          </button>
         </div>
       </header>
 
@@ -280,6 +311,33 @@ export default function Home() {
         {/* center: 3D viewer (embedded original minisim Replay) */}
         <main className="relative bg-[#05080f] grid-bg min-h-0">
           <Viewer3D result={runResult} />
+          {(debrief || debriefError || debriefBusy) && (
+            <div className="absolute left-3 bottom-3 w-[420px] max-h-[50%] overflow-auto rounded border border-[#243049] bg-[#0f1320]/95 p-3 text-[11px] shadow-xl">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="font-semibold text-[#f5b73d]">After-action report</span>
+                <button
+                  onClick={() => {
+                    setDebrief(null);
+                    setDebriefError(null);
+                  }}
+                  className="text-[#7a8699] hover:text-[#d6dde8]"
+                  title="Close"
+                >
+                  close
+                </button>
+              </div>
+              {debriefBusy && <div className="text-[#7a8699]">asking the local model…</div>}
+              {debriefError && <div className="text-[#e06c75]">{debriefError}</div>}
+              {debrief && (
+                <>
+                  <div className="whitespace-pre-wrap leading-relaxed">{debrief.report}</div>
+                  <div className="mt-2 text-[10px] text-[#7a8699]">
+                    summarised {debrief.event_count} events
+                  </div>
+                </>
+              )}
+            </div>
+          )}
           {isRunning && (
             <div className="absolute inset-0 bg-[#0b0f1a]/60 flex items-center justify-center pointer-events-none">
               <div className="text-center">
