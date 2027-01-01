@@ -195,7 +195,13 @@ export default function Home() {
     setDebriefError(null);
     try {
       const res = await api.debrief(runResult);
-      setDebrief({ report: res.report, event_count: res.event_count });
+      const report = res.report.trim();
+      if (!report) {
+        setDebrief(null);
+        setDebriefError("The model returned an empty report. Try again.");
+      } else {
+        setDebrief({ report, event_count: res.event_count });
+      }
     } catch (e: unknown) {
       setDebriefError(e instanceof Error ? e.message : String(e));
     } finally {

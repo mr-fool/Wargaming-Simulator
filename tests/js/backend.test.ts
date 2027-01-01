@@ -68,6 +68,7 @@ async function startServer(env: Record<string, string> = {}): Promise<Server> {
       env: {
         ...process.env,
         PYTHON_BIN: PYTHON,
+        PORT: String(PORT),
         LLAMA_URL: UNREACHABLE_LLAMA,
         ...env,
       },

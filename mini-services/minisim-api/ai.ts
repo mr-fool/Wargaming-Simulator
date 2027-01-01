@@ -52,6 +52,30 @@ export async function chatRaw(opts: ChatOpts): Promise<string> {
   return (j.choices?.[0]?.message?.content ?? "").trim();
 }
 
+const OPEN_TAG = /<think\b[^>]*>/gi;
+const CLOSE_TAG = /<\/think\s*>/gi;
+
+/**
+ * A tag inside a quoted JSON string is data, not a delimiter: a reply like
+ * {"note":"</think"} must not be cut in half.
+ */
+function isQuotedTag(text: string, index: number, length: number): boolean {
+  let before = index - 1;
+  while (before >= 0 && /\s/.test(text[before])) before -= 1;
+  let after = index + length;
+  while (after < text.length && /\s/.test(text[after])) after += 1;
+  return text[before] === '"' || text[after] === '"';
+}
+
+function firstUnquotedTag(pattern: RegExp, text: string): RegExpExecArray | null {
+  pattern.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(text)) !== null) {
+    if (!isQuotedTag(text, match.index, match[0].length)) return match;
+  }
+  return null;
+}
+
 /**
  * Split a raw reply into its reasoning and its answer.
  *
@@ -60,11 +84,14 @@ export async function chatRaw(opts: ChatOpts): Promise<string> {
  * opening tag in the prompt and the reply starts inside the reasoning. Both
  * have to work, and a bare "think" must never match the tail of the closing
  * tag, so every pattern is anchored on the angle bracket.
+ *
+ * A tag quoted inside a JSON string is data, not a delimiter, so it is
+ * skipped rather than ending the reasoning block.
  */
 export function splitReasoning(raw: string): { reasoning: string; answer: string } {
   const text = typeof raw === "string" ? raw : "";
-  const open = /<think\b[^>]*>/i.exec(text);
-  const close = /<\/think\s*>/i.exec(text);
+  const open = firstUnquotedTag(OPEN_TAG, text);
+  const close = firstUnquotedTag(CLOSE_TAG, text);
   if (open && close && (close.index ?? 0) > (open.index ?? 0)) {
     const reasoning = text.slice((open.index ?? 0) + open[0].length, close.index);
     const answer = text.slice((close.index ?? 0) + close[0].length);
@@ -93,6 +120,16 @@ export async function chat(opts: ChatOpts): Promise<string> {
  * never be mistaken for the answer.
  */
 export function extractJson(text: string): any {
+  // A whole reply that is already one JSON value needs no reasoning split:
+  // it may legitimately contain a reasoning tag inside a string.
+  const whole = (typeof text === "string" ? text : "").trim();
+  if (whole.startsWith("{")) {
+    try {
+      return JSON.parse(whole);
+    } catch {
+      // not a single object: fall through to the slice below
+    }
+  }
   const answer = splitReasoning(text).answer;
   const fence = answer.match(/```(?:json)?\s*([\s\S]*?)```/);
   const candidate = fence ? fence[1] : answer;

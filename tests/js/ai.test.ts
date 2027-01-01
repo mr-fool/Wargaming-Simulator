@@ -354,3 +354,50 @@ test("extractJson: bare JSON after the reasoning block is accepted", () => {
 test("extractJson: a reply with no JSON throws", () => {
   assert.throws(() => extractJson(`${OPEN}no json here${CLOSE}`), /no JSON object/);
 });
+
+// ---- P2 regressions ---------------------------------------------------------
+
+test("extractJson: a JSON string containing a reasoning tag is not truncated", () => {
+  const raw = `{"note":"${CLOSE}"}`;
+  assert.deepEqual(extractJson(raw), { note: CLOSE });
+  assert.deepEqual(splitReasoning(raw), { reasoning: "", answer: raw });
+});
+
+test("extractJson: a tag inside a longer JSON string is not a delimiter", () => {
+  const raw = `{"note":"see ${CLOSE} here","orders":[]}`;
+  assert.deepEqual(extractJson(raw), { note: `see ${CLOSE} here`, orders: [] });
+});
+
+test("commander: an unparsable reply is a 502, not 200 with no orders", async () => {
+  reply = "I would rather not answer that.";
+  const res = await post("/ai/commander", { scenario: commanderScenario() });
+  assert.equal(res.status, 502);
+  assert.equal(res.body.reason, "invalid_json");
+  assert.ok(!Array.isArray(res.body.orders), "no orders on an error");
+});
+
+test("commander: a reply without an orders array is a 502", async () => {
+  reply = JSON.stringify({ orders: "none" });
+  const res = await post("/ai/commander", { scenario: commanderScenario() });
+  assert.equal(res.status, 502);
+  assert.equal(res.body.reason, "missing_orders");
+});
+
+test("debrief: an unterminated reasoning block is a 502, not an empty report", async () => {
+  reply = `${OPEN}still weighing it up`;
+  const res = await post("/ai/debrief", {
+    result: { winner: "red", events: [[1, "KILL", "Red-1 destroys Blue-1"]] },
+  });
+  assert.equal(res.status, 502);
+  assert.equal(res.body.reason, "empty_report");
+  assert.match(res.body.error, /never finished reasoning/);
+});
+
+test("debrief: a whitespace-only reply is a 502", async () => {
+  reply = "   \n  ";
+  const res = await post("/ai/debrief", {
+    result: { winner: "red", events: [[1, "KILL", "Red-1 destroys Blue-1"]] },
+  });
+  assert.equal(res.status, 502);
+  assert.equal(res.body.reason, "empty_report");
+});

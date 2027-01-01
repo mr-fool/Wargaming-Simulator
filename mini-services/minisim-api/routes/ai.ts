@@ -1,5 +1,5 @@
 /** Local-model endpoints. The model is optional: every route degrades to 503. */
-import { chat, chatRaw, extractJson, llamaUp, splitReasoning } from "../ai.js";
+import { chatRaw, extractJson, llamaUp, splitReasoning } from "../ai.js";
 import { readBody, send } from "../http.js";
 import type { Route } from "./types.js";
 
@@ -275,7 +275,17 @@ export const aiRoutes: Route[] = [
         `\nEvent log (first ${slice.length} of ${facts.events.length}):\n${JSON.stringify(slice)}` +
         `\nWrite the after-action report.`;
       try {
-        const report = await chat({ system, user, maxTokens: 400 });
+        const raw = await chatRaw({ system, user, maxTokens: 400 });
+        const { reasoning, answer } = splitReasoning(raw);
+        const report = answer.trim();
+        if (!report) {
+          return send(res, 502, {
+            error: reasoning
+              ? "the model never finished reasoning"
+              : "the model returned an empty report",
+            reason: "empty_report",
+          });
+        }
         send(res, 200, { report, ...summary });
       } catch (e: unknown) {
         send(res, 503, { error: "LLM unavailable", detail: (e as Error)?.message });
@@ -315,13 +325,23 @@ export const aiRoutes: Route[] = [
       try {
         const raw = await chatRaw({ system, user, temperature: 0.6, maxTokens: 1200 });
         const { reasoning } = splitReasoning(raw);
-        let parsed: unknown = null;
+        let reply: unknown;
         try {
-          parsed = extractJson(raw);
-        } catch {
-          /* orders stay empty */
+          reply = extractJson(raw);
+        } catch (e: unknown) {
+          return send(res, 502, {
+            error: "the model reply was not JSON",
+            reason: "invalid_json",
+            detail: (e as Error)?.message,
+          });
         }
-        const proposed = isRecord(parsed) && Array.isArray(parsed.orders) ? parsed.orders : [];
+        if (!isRecord(reply) || !Array.isArray(reply.orders)) {
+          return send(res, 502, {
+            error: "the model reply had no orders array",
+            reason: "missing_orders",
+          });
+        }
+        const proposed = reply.orders;
         const { orders, dropped } = validateOrders(proposed, input);
         send(res, 200, {
           reasoning,
