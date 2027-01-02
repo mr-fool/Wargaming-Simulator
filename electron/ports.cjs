@@ -11,16 +11,21 @@ const fs = require('node:fs');
 
 const isWin = process.platform === 'win32';
 
-function listListeners(port, { exec = execSync } = {}) {
+function windowsListenerCommand(port) {
+  const script =
+    `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
+    'Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { ' +
+    '$p = Get-CimInstance Win32_Process -Filter ("ProcessId=" + $_) ' +
+    '-ErrorAction SilentlyContinue; ' +
+    'if ($p) { "$($p.ProcessId)`t$($p.CommandLine)" } }';
+  return `powershell -NoProfile -EncodedCommand ${Buffer.from(script, 'utf16le').toString('base64')}`;
+}
+
+function listListeners(port, { exec = execSync, onError = () => {} } = {}) {
   const found = [];
   try {
     if (isWin) {
-      const ps =
-        `Get-NetTCPConnection -LocalPort ${port} -State Listen -ErrorAction SilentlyContinue | ` +
-        'Select-Object -ExpandProperty OwningProcess -Unique | ForEach-Object { ' +
-        `$p = Get-CimInstance Win32_Process -Filter "ProcessId=$_" -ErrorAction SilentlyContinue; ` +
-        'if ($p) { "$($p.ProcessId)`t$($p.CommandLine)" } }';
-      const out = exec(`powershell -NoProfile -Command "${ps}"`, {
+      const out = exec(windowsListenerCommand(port), {
         encoding: 'utf8',
         stdio: ['ignore', 'pipe', 'ignore'],
       });
@@ -53,8 +58,8 @@ function listListeners(port, { exec = execSync } = {}) {
         found.push({ pid: n, cmdline });
       }
     }
-  } catch {
-    // nothing listening
+  } catch (error) {
+    onError(`could not inspect listeners on port ${port}: ${error.message}`);
   }
   return found;
 }
@@ -64,7 +69,7 @@ function listListeners(port, { exec = execSync } = {}) {
  * Returns which PIDs were freed and which were deliberately left alone.
  */
 function freePort(port, { root, isOurProcess, log = () => {}, exec = execSync } = {}) {
-  const listeners = listListeners(port, { exec });
+  const listeners = listListeners(port, { exec, onError: log });
   if (listeners.length === 0) return { freed: [], skipped: [] };
 
   const freed = [];
@@ -92,4 +97,4 @@ function freePort(port, { root, isOurProcess, log = () => {}, exec = execSync } 
   return { freed, skipped };
 }
 
-module.exports = { listListeners, freePort };
+module.exports = { listListeners, freePort, windowsListenerCommand };

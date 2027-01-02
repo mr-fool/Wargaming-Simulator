@@ -53,7 +53,14 @@ export function start(): void {
   if (swept.length > 0) {
     console.log(`[minisim-api] removed ${swept.length} orphaned run artifact(s)`);
   }
-  createApiServer().listen(PORT, HOST, () => {
+  const server = createApiServer();
+  server.on("error", (error: NodeJS.ErrnoException) => {
+    console.error(
+      `[minisim-api] failed to listen on ${HOST}:${PORT}: ${error.code ?? "ERROR"}: ${error.message}`,
+    );
+    process.exitCode = 1;
+  });
+  server.listen(PORT, HOST, () => {
     console.log(`[minisim-api] listening on ${HOST}:${PORT}`);
   });
 }

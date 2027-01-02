@@ -19,7 +19,6 @@ const {
 const ROOT = path.join(__dirname, '..');
 const BACKEND_DIR = path.join(ROOT, 'mini-services', 'minisim-api');
 const NEXT_URL = 'http://localhost:3000';
-const BACKEND_URL = 'http://localhost:3031/health';
 const ALLOWED_APP_ORIGINS = ['http://localhost:3000', 'http://127.0.0.1:3000'];
 
 const LLAMA_PORT = 8080;
@@ -222,22 +221,52 @@ function stopLlamaServer() {
 
 function startBackend() {
   log('starting backend on port 3031 ...');
+  let readyBuffer = '';
+  let settleReady;
+  let readySettled = false;
+  const ready = new Promise((resolve, reject) => {
+    settleReady = (error) => {
+      if (readySettled) return;
+      readySettled = true;
+      clearTimeout(timeout);
+      if (error) reject(error);
+      else resolve();
+    };
+    const timeout = setTimeout(
+      () => settleReady(new Error('backend did not confirm listening on port 3031 within 30s')),
+      30000,
+    );
+  });
+
   backendProc = spawn(npxCmd, ['tsx', 'index.ts'], {
     cwd: BACKEND_DIR,
     shell: true,
     env: {
       ...process.env,
+      PORT: '3031',
       PYTHON_BIN: process.env.PYTHON_BIN || (isWin ? 'python' : 'python3'),
       FORCE_COLOR: '0',
       NO_COLOR: '1',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  backendProc.stdout.on('data', (d) => process.stdout.write(`[api] ${stripNonAscii(d)}`));
+  backendProc.stdout.on('data', (d) => {
+    const text = stripNonAscii(d);
+    process.stdout.write(`[api] ${text}`);
+    readyBuffer = `${readyBuffer}${text}`.slice(-512);
+    if (readyBuffer.includes('[minisim-api] listening on 127.0.0.1:3031')) {
+      settleReady();
+    }
+  });
   backendProc.stderr.on('data', (d) => process.stderr.write(`[api] ${stripNonAscii(d)}`));
+  backendProc.on('error', (error) => {
+    settleReady(new Error(`backend process could not start: ${error.message}`));
+  });
   backendProc.on('exit', (code) => {
     if (!shuttingDown) log(`backend exited with code ${code}`);
+    settleReady(new Error(`backend exited before listening (code ${code})`));
   });
+  return ready;
 }
 
 function startNext() {
@@ -429,20 +458,17 @@ app.whenReady().then(async () => {
   // Give Windows a moment to release sockets after taskkill
   await new Promise((r) => setTimeout(r, 400));
 
-  startBackend();
+  const backendReady = startBackend();
   startNext();
 
   try {
     log('waiting for backend ...');
-    await waitFor(BACKEND_URL, {
-      timeoutMs: 30000,
-      label: 'backend',
-      child: backendProc,
-    });
+    await backendReady;
     log('backend is up');
   } catch (e) {
     log(`backend failed to start: ${e.message}`);
-    log('continuing anyway — Run will fail until Python is on PATH');
+    app.quit();
+    return;
   }
 
   try {

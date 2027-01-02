@@ -9,7 +9,7 @@ import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { freePort, listListeners } = require("../../electron/ports.cjs");
+const { freePort, listListeners, windowsListenerCommand } = require("../../electron/ports.cjs");
 
 /** Fake `execSync` that reports one listener on any port. */
 function fakeExec(pid: number, cmdline: string) {
@@ -74,4 +74,31 @@ test("listing tolerates a failing lsof", () => {
     },
   });
   assert.deepEqual(listeners, []);
+});
+
+test("port cleanup reports listener inspection failures instead of hiding them", () => {
+  const messages: string[] = [];
+  const result = freePort(3031, {
+    root: "/tmp/checkout",
+    isOurProcess: () => true,
+    log: (line: string) => messages.push(line),
+    exec: () => {
+      throw new Error("PowerShell failed");
+    },
+  });
+
+  assert.deepEqual(result, { freed: [], skipped: [] });
+  assert.match(messages.join("\n"), /could not inspect listeners on port 3031: PowerShell failed/);
+});
+
+test("Windows port inspection avoids shell-sensitive PowerShell quoting", () => {
+  const command = windowsListenerCommand(3031);
+  const encoded = command.split(" ").at(-1);
+  assert.ok(encoded);
+  const script = Buffer.from(encoded, "base64").toString("utf16le");
+
+  assert.match(command, /^powershell -NoProfile -EncodedCommand /);
+  assert.match(script, /Get-NetTCPConnection -LocalPort 3031 -State Listen/);
+  assert.match(script, /Get-CimInstance Win32_Process -Filter \("ProcessId=" \+ \$_\)/);
+  assert.match(script, /CommandLine/);
 });
