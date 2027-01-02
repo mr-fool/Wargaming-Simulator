@@ -227,7 +227,7 @@ function toAirUnits(
   const templates = (data.templates as Record<string, Record<string, unknown>>) || {};
   return objectsOf(data, "platforms").map((p) => {
     const tplName = p.template as string;
-    const { name, side, pos, template: _t, altitude, heading, waypoints, ...own } = p;
+    const { name, side, pos, template: _t, altitude, heading, heading_deg, waypoints, ...own } = p;
     void _t;
     // Per-platform keys are folded into the template so the editor edits what
     // the engine reads.
@@ -241,7 +241,7 @@ function toAirUnits(
       side: (side as "blue" | "red") || "blue",
       pos: [xyz[0], xyz[1]] as [number, number],
       altitude_km: (altitude as number | undefined) ?? (xyz.length > 2 ? xyz[2] : undefined),
-      heading_deg: (heading as number) ?? 0,
+      heading_deg: (heading as number | undefined) ?? (heading_deg as number | undefined) ?? 0,
       speed_kms: tpl.max_speed as number | undefined,
       waypoints: waypoints as number[][] | undefined,
       template: tpl,

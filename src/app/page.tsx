@@ -46,13 +46,14 @@ export default function Home() {
   }, []);
 
   // spawn distance from battlefield center for new air/ground assets (km)
-  const [spawnDistanceKm, setSpawnDistanceKm] = useState(80);
+  const [spawnDistanceKm, setSpawnDistanceKm] = useState(130);
 
   // store hooks
   const domain = useStore((s) => s.domain);
   const presets = useStore((s) => s.presets);
   const setPresets = useStore((s) => s.setPresets);
   const hydrateWorkspace = useStore((s) => s.hydrateWorkspace);
+  const baseScenario = useStore((s) => s.baseScenario);
   const scenarioName = useStore((s) => s.scenarioName);
   const scenarioOrigin = useStore((s) => s.scenarioOrigin);
   const setScenarioOrigin = useStore((s) => s.setScenarioOrigin);
@@ -220,6 +221,11 @@ export default function Home() {
       const preset = presets?.[presetKey];
       if (!preset) return;
 
+      const casualAutoEngage = domain === "air-ground" && baseScenario === null;
+      const blueCount = airUnits.filter((unit) => unit.side === "blue").length;
+      const redCount = airUnits.length - blueCount;
+      const side =
+        casualAutoEngage && blueCount > redCount ? "red" : "blue";
       const created = createAssetForPreset({
         domain,
         presetKey,
@@ -230,6 +236,13 @@ export default function Home() {
         worldWidth,
         worldHeight,
         spawnDistanceKm,
+        side: casualAutoEngage ? side : undefined,
+        bearingRad: casualAutoEngage
+          ? side === "blue"
+            ? Math.PI
+            : 0
+          : undefined,
+        casualAutoEngage,
         newId: uid,
       });
 
@@ -250,6 +263,7 @@ export default function Home() {
     },
     [
       domain,
+      baseScenario,
       presets,
       spaceObjects.length,
       spaceStations.length,

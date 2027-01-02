@@ -90,6 +90,7 @@ def load(path, seed=None, outputs=True):
         merged.setdefault("kind", spec.get("template", "unit"))
         p = Platform(merged["name"], merged["side"], pos=merged["pos"],
                      **{k: merged[k] for k in PLATFORM_KEYS if k in merged})
+        p.heading = merged.get("heading", merged.get("heading_deg", p.heading))
         for s in merged.get("sensors", []):
             s = dict(s)
             if "domains" in s:

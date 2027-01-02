@@ -125,10 +125,16 @@ export function spawnPoint({
 }: SpawnGeometry): { pos: [number, number]; headingDeg: number } {
   const cx = worldWidth / 2;
   const cy = worldHeight / 2;
-  const maxR = Math.max(0, Math.min(cx, cy) - 2);
+  const dxRaw = Math.cos(bearingRad);
+  const dyRaw = Math.sin(bearingRad);
+  const dx = Math.abs(dxRaw) < 1e-12 ? 0 : dxRaw;
+  const dy = Math.abs(dyRaw) < 1e-12 ? 0 : dyRaw;
+  const xLimit = Math.abs(dx) > 1e-9 ? (cx - 2) / Math.abs(dx) : Infinity;
+  const yLimit = Math.abs(dy) > 1e-9 ? (cy - 2) / Math.abs(dy) : Infinity;
+  const maxR = Math.max(0, Math.min(xLimit, yLimit));
   const r = Math.max(0, Math.min(spawnDistanceKm, maxR));
-  const x = Math.min(worldWidth - 2, Math.max(2, cx + Math.cos(bearingRad) * r));
-  const y = Math.min(worldHeight - 2, Math.max(2, cy + Math.sin(bearingRad) * r));
+  const x = Math.min(worldWidth - 2, Math.max(2, cx + dx * r));
+  const y = Math.min(worldHeight - 2, Math.max(2, cy + dy * r));
   const headingDeg = ((Math.atan2(cy - y, cx - x) * 180) / Math.PI + 360) % 360;
   return { pos: [x, y], headingDeg };
 }
@@ -137,20 +143,55 @@ export function spawnPoint({
 export function createAirUnitFromPreset(
   presetKey: string,
   preset: Preset,
-  options: SpawnOptions & SpawnGeometry,
+  options: SpawnOptions &
+    SpawnGeometry & {
+      side?: "blue" | "red";
+      casualAutoEngage?: boolean;
+    },
 ): AirUnitEntry {
-  const { existingCount, newId, ...geometry } = options;
-  const { pos, headingDeg } = spawnPoint(geometry);
+  const {
+    existingCount,
+    newId,
+    side = "blue",
+    casualAutoEngage = false,
+    ...geometry
+  } = options;
+  const spawnGeometry = {
+    ...geometry,
+    bearingRad:
+      geometry.bearingRad ??
+      (casualAutoEngage ? (side === "blue" ? Math.PI : 0) : undefined),
+  };
+  const { pos, headingDeg } = spawnPoint(spawnGeometry);
+  const template = JSON.parse(JSON.stringify(preset.template)) as Record<string, unknown>;
+  const weapons = template.weapons;
+  const hasWeapons = Array.isArray(weapons) && weapons.length > 0;
+  const hasDefaultRoute = Array.isArray(template.waypoints) && template.waypoints.length > 0;
+
+  let waypoints: number[][] | undefined;
+  if (casualAutoEngage && preset.type === "air" && hasWeapons && !hasDefaultRoute) {
+    waypoints = [[geometry.worldWidth / 2, geometry.worldHeight / 2]];
+    const behaviors = Array.isArray(template.behaviors)
+      ? [...(template.behaviors as unknown[])]
+      : null;
+    if (behaviors && !behaviors.includes("patrol")) {
+      const holdIndex = behaviors.indexOf("hold");
+      behaviors.splice(holdIndex < 0 ? behaviors.length : holdIndex, 0, "patrol");
+      template.behaviors = behaviors;
+    }
+  }
+
   return {
     id: newId("u"),
     presetKey,
     name: `${presetKey}-${existingCount + 1}`,
-    side: "blue",
+    side,
     pos,
     altitude_km: preset.defaults.altitude_km,
     heading_deg: headingDeg,
     speed_kms: preset.defaults.speed_kms,
-    template: JSON.parse(JSON.stringify(preset.template)) as Record<string, unknown>,
+    ...(waypoints ? { waypoints } : {}),
+    template,
   };
 }
 
@@ -178,6 +219,8 @@ export function createAssetForPreset(args: {
   spawnDistanceKm: number;
   newId: IdFactory;
   bearingRad?: number;
+  side?: "blue" | "red";
+  casualAutoEngage?: boolean;
 }): CreatedAsset {
   const { domain, presetKey, preset, newId } = args;
 
@@ -214,6 +257,8 @@ export function createAssetForPreset(args: {
       worldHeight: args.worldHeight,
       spawnDistanceKm: args.spawnDistanceKm,
       bearingRad: args.bearingRad,
+      side: args.side,
+      casualAutoEngage: args.casualAutoEngage,
     }),
   };
 }

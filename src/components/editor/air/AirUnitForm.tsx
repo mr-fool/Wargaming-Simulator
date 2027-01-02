@@ -1,10 +1,45 @@
 "use client";
 /** Editor for one air/ground unit: identity, movement, sensors, weapons, behaviors. */
+import { useState } from "react";
 import { Rocket } from "lucide-react";
 import { useStore } from "@/lib/store";
 import type { Preset } from "@/lib/types";
 import { Field, Group, Header } from "../ui";
 import { PRESET_DESCRIPTIONS } from "./presetDescriptions";
+
+function parseWaypoints(value: string): number[][] {
+  const parsed: unknown = JSON.parse(value);
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every(
+      (point) =>
+        Array.isArray(point) &&
+        (point.length === 2 || point.length === 3) &&
+        point.every((coordinate) => typeof coordinate === "number" && Number.isFinite(coordinate)),
+    )
+  ) {
+    throw new Error("Enter an array of [x, y] or [x, y, altitude] waypoints.");
+  }
+  return parsed as number[][];
+}
+
+function parseBehaviors(value: string): unknown[] {
+  const parsed: unknown = JSON.parse(value);
+  if (
+    !Array.isArray(parsed) ||
+    !parsed.every(
+      (behavior) =>
+        typeof behavior === "string" ||
+        (typeof behavior === "object" &&
+          behavior !== null &&
+          "name" in behavior &&
+          typeof behavior.name === "string"),
+    )
+  ) {
+    throw new Error('Enter behavior names or objects with a "name" field.');
+  }
+  return parsed;
+}
 
 export function AirUnitForm({
   unit,
@@ -166,6 +201,13 @@ export function AirUnitForm({
           )}
         </Group>
 
+        <WaypointAIFields
+          key={unit.id}
+          unit={unit}
+          template={tpl}
+          updateTemplate={updateTemplate}
+        />
+
         {/* Editable sensors */}
         {sensors.length > 0 && (
           <Group label="Sensors">
@@ -261,6 +303,75 @@ export function AirUnitForm({
         </Group>
       </div>
     </div>
+  );
+}
+
+function WaypointAIFields({
+  unit,
+  template,
+  updateTemplate,
+}: {
+  unit: ReturnType<typeof useStore.getState>["airUnits"][number];
+  template: Record<string, unknown>;
+  updateTemplate: (path: string, value: unknown) => void;
+}) {
+  const update = useStore((s) => s.updateAirUnit);
+  const [waypointsText, setWaypointsText] = useState(
+    () => JSON.stringify(unit.waypoints ?? [], null, 2),
+  );
+  const [behaviorsText, setBehaviorsText] = useState(
+    () => JSON.stringify(Array.isArray(template.behaviors) ? template.behaviors : [], null, 2),
+  );
+  const [behaviorsEdited, setBehaviorsEdited] = useState(false);
+  const [waypointsError, setWaypointsError] = useState<string | null>(null);
+  const [behaviorsError, setBehaviorsError] = useState<string | null>(null);
+
+  const saveWaypoints = () => {
+    try {
+      update(unit.id, { waypoints: parseWaypoints(waypointsText) });
+      setWaypointsError(null);
+    } catch (error) {
+      setWaypointsError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  const saveBehaviors = () => {
+    if (!behaviorsEdited) return;
+    try {
+      updateTemplate("behaviors", parseBehaviors(behaviorsText));
+      setBehaviorsError(null);
+      setBehaviorsEdited(false);
+    } catch (error) {
+      setBehaviorsError(error instanceof Error ? error.message : String(error));
+    }
+  };
+
+  return (
+    <Group label="Waypoints & AI (advanced)">
+      <Field label="Waypoints JSON ([x, y] or [x, y, altitude])">
+        <textarea
+          className="input-dark w-full min-h-20 font-mono text-[10px]"
+          value={waypointsText}
+          onChange={(e) => setWaypointsText(e.target.value)}
+          onBlur={saveWaypoints}
+          spellCheck={false}
+        />
+        {waypointsError && <div className="text-[10px] text-red-400">{waypointsError}</div>}
+      </Field>
+      <Field label="AI behaviors JSON">
+        <textarea
+          className="input-dark w-full min-h-20 font-mono text-[10px]"
+          value={behaviorsText}
+          onChange={(e) => {
+            setBehaviorsText(e.target.value);
+            setBehaviorsEdited(true);
+          }}
+          onBlur={saveBehaviors}
+          spellCheck={false}
+        />
+        {behaviorsError && <div className="text-[10px] text-red-400">{behaviorsError}</div>}
+      </Field>
+    </Group>
   );
 }
 

@@ -295,10 +295,15 @@ function backfillAirTemplate(
 
   // Backfill the template so Python sees movement fields regardless of how
   // the unit was created (preset, loaded file, or future LLM compile).
-  if (typeof tpl.max_speed !== "number" && typeof speed === "number") {
+  // The inspector's unit-level speed is authoritative over the preset max.
+  if (typeof u.speed_kms === "number" && typeof speed === "number") {
+    tpl.max_speed = speed;
+  } else if (typeof tpl.max_speed !== "number" && typeof speed === "number") {
     tpl.max_speed = speed;
   }
-  if (typeof tpl.speed !== "number" && typeof speed === "number") {
+  if (typeof u.speed_kms === "number" && typeof speed === "number") {
+    tpl.speed = speed;
+  } else if (typeof tpl.speed !== "number" && typeof speed === "number") {
     tpl.speed = speed;
   }
   if (tpl.domain === undefined) tpl.domain = domain;

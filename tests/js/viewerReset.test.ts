@@ -234,3 +234,19 @@ test("reset followed by a preview shell stays paused", () => {
   );
 });
 
+test("bomber sprites use the aircraft silhouette in theatre and pip views", () => {
+  const iconSetup = VIEWER.match(/const ICONS = \{.*\};\nICONS\.bomber = ICONS\.fighter;/)?.[0];
+  assert.ok(iconSetup, "viewer icon map and bomber alias are present");
+  const icons = runInNewContext(`${iconSetup}\nICONS`) as Record<string, unknown>;
+  assert.equal(icons.bomber, icons.fighter);
+
+  const drawUnit = VIEWER.match(/function drawUnit\([\s\S]*?\n\}/)?.[0];
+  assert.ok(drawUnit, "shared unit renderer is present");
+  assert.ok(
+    drawUnit.indexOf("if (!u.alive)") < drawUnit.indexOf("ICONS[u.icon]"),
+    "destroyed platforms keep their dedicated cross marker",
+  );
+  assert.match(VIEWER, /drawUnit\(ctx, cam, u, 5,/);
+  assert.match(VIEWER, /forEach\(\(\[, o\]\) => drawUnit\(ctx, cam, o,/);
+});
+

@@ -94,6 +94,38 @@ test("per-platform keys win over the shared template", () => {
   assert.equal(loaded.airUnits[0].side, "red");
 });
 
+test("platform headings load from either supported field without overriding explicit angles", () => {
+  const data = {
+    name: "headings",
+    templates: { fighter: { kind: "fighter", max_speed: 0.2 } },
+    platforms: [
+      {
+        name: "Heading",
+        template: "fighter",
+        side: "blue",
+        pos: [1, 2],
+        heading: 45,
+        heading_deg: 90,
+      },
+      {
+        name: "Heading degrees",
+        template: "fighter",
+        side: "red",
+        pos: [3, 4],
+        heading_deg: 180,
+      },
+    ],
+  };
+  const loaded = buildEditorState({
+    name: "headings",
+    data,
+    presets: PRESETS,
+    newId: counterIds(),
+  });
+
+  assert.deepEqual(loaded.airUnits.map((unit) => unit.heading_deg), [45, 180]);
+});
+
 test("a space scenario loads objects and stations", () => {
   const data = bundled("orbital_watch");
   const loaded = buildEditorState({
