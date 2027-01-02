@@ -8,7 +8,7 @@
     "desktop:dev": "cross-env ELECTRON_IS_DEV=1 electron electron/main.cjs",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "test:js": "node --import tsx --test tests/js/ai.test.ts tests/js/assetFactory.test.ts tests/js/backend.test.ts tests/js/guards.test.ts tests/js/ports.test.ts tests/js/runner.test.ts tests/js/scenarioBuilder.test.ts tests/js/scenarioImport.test.ts tests/js/schema.test.ts tests/js/security.test.ts",
+    "test:js": "node --import tsx --test tests/js/ai.test.ts tests/js/assetFactory.test.ts tests/js/backend.test.ts tests/js/guards.test.ts tests/js/ports.test.ts tests/js/runner.test.ts tests/js/scenarioBuilder.test.ts tests/js/scenarioImport.test.ts tests/js/schema.test.ts tests/js/security.test.ts tests/js/viewerReset.test.ts",
     "test:py": "python -m pytest tests -q",
     "check": "npm run typecheck && npm run lint && npm run test:js && npm run test:py"
   },

@@ -63,11 +63,13 @@ export default function Home() {
   // still in flight stale, so its late reply is dropped instead of overwriting
   // a scenario the user has changed since.
   const runSeq = useRef(0);
+  const [viewerResetVersion, setViewerResetVersion] = useState(0);
 
   const invalidateRun = useCallback(() => {
     runSeq.current += 1;
     setRunning(false); // the dropped reply will not clear this itself
     setRunResult(null);
+    setViewerResetVersion((version) => version + 1);
     resetDebrief();
   }, [setRunning, setRunResult, resetDebrief]);
 
@@ -377,7 +379,7 @@ export default function Home() {
 
         {/* center: 3D viewer (embedded original minisim Replay) */}
         <main className="relative bg-[#05080f] grid-bg min-h-0">
-          <Viewer3D result={runResult} />
+          <Viewer3D result={runResult} resetVersion={viewerResetVersion} />
           {(debrief || debriefError || debriefBusy) && (
             <div className="absolute left-3 bottom-3 w-[420px] max-h-[50%] overflow-auto rounded border border-[#243049] bg-[#0f1320]/95 p-3 text-[11px] shadow-xl">
               <div className="flex items-center justify-between mb-1.5">

@@ -6,6 +6,7 @@ import { buildDefaultAirDemo } from "@/lib/defaultAirDemo";
 
 interface Props {
   result: RunResult | null;
+  resetVersion: number;
   onReady?: () => void;
 }
 
@@ -250,7 +251,7 @@ function buildCombinedShell(opts: {
   };
 }
 
-export function Viewer3D({ result, onReady }: Props) {
+export function Viewer3D({ result, resetVersion, onReady }: Props) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
 
   const spaceObjects = useStore((s) => s.spaceObjects);
@@ -271,9 +272,25 @@ export function Viewer3D({ result, onReady }: Props) {
   );
 
   const shellRef = useRef(shell);
+  const lastResetVersion = useRef(resetVersion);
+  const previousResult = useRef(result);
   useEffect(() => {
     shellRef.current = shell;
   }, [shell]);
+
+  const postReset = useCallback(() => {
+    const win = iframeRef.current?.contentWindow;
+    if (!win) return;
+    const target = window.location.origin;
+    try {
+      win.postMessage(
+        { type: "minisim-reset" },
+        target === "null" ? "*" : target,
+      );
+    } catch {
+      // iframe not ready — onLoad retries.
+    }
+  }, []);
 
   const postShell = useCallback((payload: any) => {
     const win = iframeRef.current?.contentWindow;
@@ -293,15 +310,24 @@ export function Viewer3D({ result, onReady }: Props) {
   }, []);
 
   useEffect(() => {
+    const resetRequested =
+      resetVersion !== lastResetVersion.current ||
+      (previousResult.current !== null && result === null);
+    lastResetVersion.current = resetVersion;
+    previousResult.current = result;
+    if (resetRequested) postReset();
     postShell(shell);
-  }, [shell, postShell]);
+  }, [result, resetVersion, shell, postReset, postShell]);
 
   const handleLoad = useCallback(() => {
     onReady?.();
     setTimeout(() => {
-      if (shellRef.current) postShell(shellRef.current);
+      if (shellRef.current) {
+        postReset();
+        postShell(shellRef.current);
+      }
     }, 300);
-  }, [onReady, postShell]);
+  }, [onReady, postReset, postShell]);
 
   return (
     <iframe

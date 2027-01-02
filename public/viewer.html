@@ -512,6 +512,28 @@ function load(data, source) {
   setupCams();
   note(source);
 }
+function resetViewer() {
+  setPlaying(false);
+  R = null; mesh = null; T = 0; selected = null; hits = [];
+  lastEventKey = "";
+  main.dist = 1;
+  globeView.set = false;
+  $("scenario-name").textContent = "";
+  $("scrub").max = 0; $("scrub").value = 0;
+  $("clock").textContent = "00:00 / 00:00";
+  $("result").textContent = "";
+  $("readout").textContent = "";
+  $("events").replaceChildren();
+  $("note").textContent = "";
+  $("note").classList.remove("bad");
+  $("globe-wrap").hidden = true;
+  $("app").classList.add("nosat");
+  for (let c = 0; c < CAMS; c++) $(`cam-${c}-pick`).replaceChildren();
+  for (const canvas of document.querySelectorAll("canvas")) {
+    const ctx = canvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+}
 function note(text, bad) { const n = $("note"); n.textContent = text || ""; n.classList.toggle("bad", !!bad); }
 
 // state of every platform at time t (interpolated between recorded frames)
@@ -959,6 +981,11 @@ function replyTo(ev, message) {
 window.addEventListener("message", (ev) => {
   const msg = ev.data;
   if (!msg || typeof msg !== "object") return;
+  if (msg.type === "minisim-reset") {
+    if (!trustedParent(ev)) return;
+    resetViewer();
+    return;
+  }
   if (msg.type === "minisim-replay" && msg.data) {
     if (!trustedParent(ev)) return;
     try {
