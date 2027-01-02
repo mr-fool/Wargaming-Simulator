@@ -100,6 +100,23 @@ function toSatellite(o: any) {
   };
 }
 
+/**
+ * Duration of a finished run, or 0 when there is nothing to replay (no run yet,
+ * or a result without frames). The viewer keeps Play and the scrubber disabled
+ * while the duration is 0.
+ */
+export function replayDuration(runResult: any | null): number {
+  if (!runResult) return 0;
+  const isSpace =
+    runResult.domain === "space" || Array.isArray(runResult.objects);
+  const run = isSpace ? runResult : (runResult.replay ?? runResult);
+  const frames = run.frames;
+  if (!Array.isArray(frames) || frames.length < 2) return 0;
+  if (!isSpace && !Array.isArray(run.platforms)) return 0;
+  const lastFrame = num(frames[frames.length - 1]?.t, 0);
+  return Math.max(0, num(isSpace ? run.end_time : run.end, lastFrame));
+}
+
 export function buildCombinedShell(opts: {
   runResult: any | null;
   spaceObjects: any[];
@@ -139,7 +156,7 @@ export function buildCombinedShell(opts: {
   let terrain: any = { hills: [] };
   let winner: string | null = agReplay?.winner ?? null;
   let losses: Record<string, number> = agReplay?.losses ?? {};
-  let end = agReplay?.end ?? num(runResult?.end_time, 2308);
+  const end = replayDuration(runResult);
 
   if (agReplay && Array.isArray(agReplay.platforms)) {
     platforms = agReplay.platforms;
