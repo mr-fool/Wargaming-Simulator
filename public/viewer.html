@@ -49,6 +49,8 @@ button, input, select { font: inherit; color: inherit; }
 .btn, .bar select, .bar input[type="number"] { background: var(--raised); border: 1px solid var(--line); border-radius: 4px; padding: 5px 10px; }
 .btn { cursor: pointer; white-space: nowrap; text-decoration: none; color: inherit; display: inline-block; }
 .btn:hover { border-color: var(--muted); }
+.btn:disabled, .time input:disabled { opacity: .45; cursor: not-allowed; }
+.btn:disabled:hover { border-color: var(--line); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: #1b1404; font-weight: 600; }
 .bar form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .bar label { color: var(--muted); }
@@ -151,8 +153,8 @@ button, input, select { font: inherit; color: inherit; }
   </section>
 
   <footer class="time">
-    <button class="btn" id="btn-play" type="button" aria-pressed="true">Pause</button>
-    <input id="scrub" type="range" min="0" max="100" step="1" value="0" aria-label="Time in the run">
+    <button class="btn" id="btn-play" type="button" aria-pressed="false" disabled>Play</button>
+    <input id="scrub" type="range" min="0" max="0" step="any" value="0" aria-label="Time in the run" disabled>
     <span class="clock" id="clock">00:00 / 00:00</span>
     <label for="speed" class="name">speed</label>
     <select id="speed">
@@ -493,10 +495,19 @@ class PiecewiseOrbit {
   at(t) { let cur = this.segs[0]; for (const o of this.segs) if (o.epoch <= t + 1e-9) cur = o; return cur; }
   state(t) { return this.at(t).state(t); }
 }
+// When the replay stops: its recorded end, or the last frame if none was recorded.
+function replayEnd(r) {
+  const t = Number.isFinite(r.end) ? r.end : r.frames[r.frames.length - 1].t;
+  return Number.isFinite(t) ? Math.max(0, t) : 0;
+}
+// Only a finished run can be played. An editor preview has one frame and no
+// duration; a space run also has one frame, but its orbits move with the clock.
+function canPlay() { return !!R && R.end > 0 && (R.frames.length > 1 || R.sats.length > 0); }
 function load(data, source) {
   if (!data || data.format !== "minisim-replay-1" || !Array.isArray(data.frames) || !data.frames.length)
     throw new Error("that file is not a minisim replay");
   R = data;
+  R.end = replayEnd(R);
   R.step = R.frames.length > 1 ? R.frames[1].t - R.frames[0].t : 10;
   R.sats = (R.space ? R.space.satellites : []).map(s => ({ ...s,
     orbitObj: s.segments && s.segments.length > 1 ? new PiecewiseOrbit(s.segments)
@@ -514,8 +525,8 @@ function load(data, source) {
   note(source);
 }
 function resetViewer() {
-  setPlaying(false);
   R = null; mesh = null; T = 0; selected = null; hits = [];
+  setPlaying(false);               // after R is cleared, so the controls are disabled too
   lastEventKey = "";
   main.dist = 1;
   globeView.set = false;
@@ -843,9 +854,16 @@ function drawGlobeView() {
 // ---- overlays, clock, loop ------------------------------------------------------------------------
 const clock = s => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s) % 60).padStart(2, "0")}`;
 let lastEventKey = "";
-function drawOverlays(units) {
+// Move the replay clock, never outside [0, end].
+function seek(t) { T = R ? Math.max(0, Math.min(R.end, t)) : 0; }
+// Always follows T, even while the scrubber has focus: after a drag it keeps
+// focus, and skipping it then would leave the bar short of a finished run.
+function syncTimeline() {
   $("clock").textContent = `${clock(T)} / ${clock(R.end)}`;
-  if (document.activeElement !== $("scrub")) $("scrub").value = T;
+  $("scrub").value = T;
+}
+function drawOverlays(units) {
+  syncTimeline();
   const recent = R.events.filter(e => e[0] <= T && e[1] !== "MISS").slice(-5), key = recent.length + ":" + (recent.length ? recent[recent.length - 1][0] + recent[recent.length - 1][2] : "");
   if (key !== lastEventKey) {
     lastEventKey = key;
@@ -864,13 +882,24 @@ function drawOverlays(units) {
     ? `alt ${u.z.toFixed(1)} km` + (u.fuel >= 0 ? ` · fuel ${(u.fuel * 100).toFixed(0)}%` : "") + (u.landed ? " · landed" : "")
     : "destroyed") : "";
 }
-function setPlaying(on) { playing = on; $("btn-play").textContent = on ? "Pause" : "Play"; $("btn-play").setAttribute("aria-pressed", String(on)); }
+function setPlaying(on) {
+  const ready = canPlay();
+  playing = on && ready;
+  $("btn-play").disabled = !ready; $("scrub").disabled = !ready;
+  $("btn-play").textContent = playing ? "Pause" : "Play";
+  $("btn-play").setAttribute("aria-pressed", String(playing));
+}
+function advance(dt) {
+  if (!playing) return;
+  seek(T + dt * Number($("speed").value));
+  if (T >= R.end) setPlaying(false);
+}
 let last = performance.now();
 function frame(now) {
-  const dt = Math.min(0.1, (now - last) / 1000);
+  const dt = Math.max(0, Math.min(0.1, (now - last) / 1000));
   last = now;
   if (R) {
-    if (playing) { T += dt * Number($("speed").value); if (T >= R.end) { T = R.end; setPlaying(false); } }
+    advance(dt);
     const units = stateAt(T);
     drawTheatre(units);
     for (let c = 0; c < CAMS; c++) drawCam(c, units);
@@ -882,7 +911,7 @@ function frame(now) {
 
 // ---- controls ------------------------------------------------------------------------------------------
 $("btn-play").addEventListener("click", () => { if (!playing && R && T >= R.end) T = 0; setPlaying(!playing); });
-$("scrub").addEventListener("input", () => { T = Number($("scrub").value); });
+$("scrub").addEventListener("input", () => { seek(Number($("scrub").value)); });
 
 // Save the current run as a downloadable replay JSON file.
 $("btn-save").addEventListener("click", () => {
@@ -1007,9 +1036,14 @@ window.parent.postMessage(
   PARENT_ORIGIN && PARENT_ORIGIN !== "null" ? PARENT_ORIGIN : "*",
 );
 
-try { load(SAMPLE, "Showing a recorded sample run. Open a replay file to view your own."); }
-catch (err) { note("The sample replay could not be loaded: " + err.message, true); }
-setPlaying(playing);
+// The sample is for the standalone page only: inside the app nothing is playable
+// until the parent posts a finished run.
+if (EMBEDDED) resetViewer();
+else {
+  try { load(SAMPLE, "Showing a recorded sample run. Open a replay file to view your own."); }
+  catch (err) { note("The sample replay could not be loaded: " + err.message, true); }
+  setPlaying(playing);
+}
 requestAnimationFrame(frame);
 })();
 </script>
