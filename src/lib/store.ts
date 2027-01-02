@@ -2,6 +2,18 @@
 import { create } from "zustand";
 import type { ApiErrorDetails, Domain, Preset, RunResult, VerifyResult } from "./types";
 
+interface WorkspaceData {
+  scenarioName: string;
+  scenarioTitle: string;
+  domain: Domain;
+  world: { width?: number; height?: number; end_time?: number; dt?: number };
+  baseScenario: Record<string, unknown> | null;
+  airUnits: AirUnitEntry[];
+  spaceObjects: SpaceObjectEntry[];
+  spaceStations: SpaceStationEntry[];
+  selectedId: string | null;
+}
+
 // ---- unit / satellite entries (the right-hand editor's data) ----------------
 
 export interface AirUnitEntry {
@@ -67,6 +79,7 @@ interface AppState {
   scenarioName: string;
   scenarioTitle: string;
   setScenario: (name: string, title: string) => void;
+  hydrateWorkspace: (workspace: WorkspaceData) => void;
 
   // The scenario file as loaded (null for a from-scratch scenario). Run sends
   // it back with the editor's changes applied, so keys the editor does not
@@ -127,9 +140,24 @@ export const useStore = create<AppState>((set) => ({
   domain: "space",
   setDomain: (d) => set({ domain: d }),
 
-  scenarioName: "orbital_watch",
-  scenarioTitle: "Orbital Watch",
+  scenarioName: "",
+  scenarioTitle: "",
   setScenario: (name, title) => set({ scenarioName: name, scenarioTitle: title }),
+  hydrateWorkspace: (workspace) =>
+    set((s) => ({
+      scenarioName: workspace.scenarioName,
+      scenarioTitle: workspace.scenarioTitle,
+      domain: workspace.domain,
+      worldWidth: workspace.world.width ?? s.worldWidth,
+      worldHeight: workspace.world.height ?? s.worldHeight,
+      end_time: workspace.world.end_time ?? s.end_time,
+      dt: workspace.world.dt ?? s.dt,
+      baseScenario: workspace.baseScenario,
+      airUnits: workspace.airUnits,
+      spaceObjects: workspace.spaceObjects,
+      spaceStations: workspace.spaceStations,
+      selectedId: workspace.selectedId,
+    })),
 
   baseScenario: null,
 
@@ -198,15 +226,13 @@ export const useStore = create<AppState>((set) => ({
   setVerifyResult: (objectId, r) =>
     set((s) => ({
       verifyResults: { ...s.verifyResults, [objectId]: r },
-      verifyErrors: Object.fromEntries(
-        Object.entries(s.verifyErrors).filter(([id]) => id !== objectId),
-      ),
+      verifyErrors: omitKey(s.verifyErrors, objectId),
     })),
   setVerifyError: (objectId, e) =>
     set((s) => ({
       verifyErrors: e
         ? { ...s.verifyErrors, [objectId]: e }
-        : Object.fromEntries(Object.entries(s.verifyErrors).filter(([id]) => id !== objectId)),
+        : omitKey(s.verifyErrors, objectId),
     })),
 
   presets: null,
@@ -214,6 +240,10 @@ export const useStore = create<AppState>((set) => ({
 }));
 
 // ---- helpers ----------------------------------------------------------------
+function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  return Object.fromEntries(Object.entries(record).filter(([entryKey]) => entryKey !== key));
+}
+
 let _idCounter = 1;
 export function uid(prefix = "id"): string {
   _idCounter += 1;
