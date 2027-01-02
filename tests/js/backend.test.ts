@@ -7,9 +7,11 @@
 // whether a model server happens to be running.
 import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
+import { DEMO_BATTLES } from "../../src/lib/demoBattles.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PORT = 3031;
@@ -259,6 +261,21 @@ test("GET /empty-space returns a blank space scenario", async () => {
   assert.deepEqual(scenario.stations, []);
 });
 
+test("POST /validate-scenario checks imports without starting a simulation", async () => {
+  const valid = await post("/validate-scenario", airGroundScenario());
+  assert.equal(valid.status, 200);
+  assert.deepEqual(await valid.json(), { valid: true });
+
+  const invalid = await post("/validate-scenario", {
+    ...airGroundScenario(),
+    dt: 0,
+  });
+  assert.equal(invalid.status, 400);
+  const body = (await invalid.json()) as any;
+  assert.equal(body.code, "invalid_scenario");
+  assert.ok(body.issues.some((issue: any) => issue.path === "scenario.dt"));
+});
+
 test("POST /verify-mission returns a plan report", async () => {
   const response = await post("/verify-mission", verifyPayload());
   assert.equal(response.status, 200);
@@ -313,6 +330,30 @@ test("POST /run runs a space scenario through the space engine", async () => {
   assert.equal(body.name, "space route test");
   assert.deepEqual(body.objects.map((object: any) => object.name), ["Watcher"]);
   assert.ok(body.frames.length > 1);
+});
+
+test("all demo scenarios run and produce viewer replay data", async () => {
+  for (const demo of DEMO_BATTLES) {
+    const file = join(ROOT, "public", demo.fixturePath.replace(/^\//, ""));
+    const scenario = JSON.parse(readFileSync(file, "utf8"));
+    const response = await post("/run", { scenario, seed: 7 });
+    assert.equal(response.status, 200, `${demo.id}: ${await response.clone().text()}`);
+    const result = (await response.json()) as any;
+    if (result.domain === "space") {
+      assert.ok(result.frames.length > 1, `${demo.id} should produce orbital frames`);
+      assert.ok(Array.isArray(result.events));
+    } else {
+      assert.equal(result.replay.format, "minisim-replay-1");
+      assert.ok(result.replay.frames.length > 1, `${demo.id} should produce replay frames`);
+      assert.ok(
+        result.replay.events.length > 0,
+        `${demo.id} should have visible engagement/sensor events (shots=${result.replay.shots.length})`,
+      );
+      if (demo.id === "iron_corridor" || demo.id === "black_sky_jam") {
+        assert.ok(result.replay.shots.length > 0, `${demo.id} should show tracer/intercept beats`);
+      }
+    }
+  }
 });
 
 test("POST /run rejects a body that is not JSON", async () => {

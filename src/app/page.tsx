@@ -1,21 +1,34 @@
 "use client";
 import { useEffect, useState, useCallback, useMemo, useRef } from "react";
-import { api } from "@/lib/api";
+import { ApiError, api, formatVerificationIssue } from "@/lib/api";
 import { useStore, uid } from "@/lib/store";
 import { buildCurrentScenario } from "@/lib/scenarioBuilder";
-import { buildEditorState, catalogueIndex, needsCatalogue } from "@/lib/scenarioImport";
+import { buildEditorState, catalogueIndex, needsCatalogue, parseOpenedJson } from "@/lib/scenarioImport";
 import { createAssetForPreset } from "@/lib/assetFactory";
 import type { ScenarioSummary, RunResult } from "@/lib/types";
+import { DEMO_BATTLES } from "@/lib/demoBattles";
 import { ProjectTree } from "@/components/ProjectTree";
 import { Editor } from "@/components/Editor";
 import { Viewer3D } from "@/components/Viewer3D";
 import AISettings from "@/components/AISettings";
-import { Play, Loader2, AlertTriangle, FileText } from "lucide-react";
+import { Play, Loader2, AlertTriangle, FileText, FolderOpen, X } from "lucide-react";
+
+function openErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.issues?.length) {
+    return `${error.message}: ${error.issues.map(formatVerificationIssue).join("; ")}`;
+  }
+  return error instanceof Error ? error.message : String(error);
+}
 
 export default function Home() {
   const [scenarios, setScenarios] = useState<ScenarioSummary[]>([]);
   const [scenariosLoading, setScenariosLoading] = useState(true);
   const [bootError, setBootError] = useState<string | null>(null);
+  const [openError, setOpenError] = useState<string | null>(null);
+  const [fileMenuOpen, setFileMenuOpen] = useState(false);
+  const [demoBrowserOpen, setDemoBrowserOpen] = useState(false);
+  const [openingFile, setOpeningFile] = useState(false);
+  const importFileRef = useRef<HTMLInputElement>(null);
 
   // ---- after-action report (local model, optional) ----
   const [debrief, setDebrief] = useState<{ report: string; event_count: number } | null>(null);
@@ -41,6 +54,8 @@ export default function Home() {
   const setPresets = useStore((s) => s.setPresets);
   const hydrateWorkspace = useStore((s) => s.hydrateWorkspace);
   const scenarioName = useStore((s) => s.scenarioName);
+  const scenarioOrigin = useStore((s) => s.scenarioOrigin);
+  const setScenarioOrigin = useStore((s) => s.setScenarioOrigin);
   const airUnits = useStore((s) => s.airUnits);
   const spaceObjects = useStore((s) => s.spaceObjects);
   const spaceStations = useStore((s) => s.spaceStations);
@@ -72,46 +87,60 @@ export default function Home() {
   }, [setRunning, setRunResult, resetDebrief]);
 
   // ---- load a scenario file into the editor ----
-  async function loadScenario(name: string, list?: ScenarioSummary[]) {
-    invalidateRun();
+  const prepareScenario = useCallback(async (
+    name: string,
+    data: Record<string, unknown>,
+    origin: "DEMO" | null,
+    summary?: ScenarioSummary,
+  ) => {
     const currentPresets = useStore.getState().presets;
+    await api.validateScenario(data);
+    let catalogue: Record<string, Record<string, unknown>> = {};
+    if (needsCatalogue(data)) {
+      catalogue = catalogueIndex(await api.getCatalogue());
+    }
+
+    const loaded = buildEditorState({
+      name,
+      data,
+      summary,
+      presets: currentPresets,
+      catalogue,
+      newId: uid,
+    });
+
+    setScenarioOrigin(null);
+    invalidateRun();
+    hydrateWorkspace({
+      scenarioName: name,
+      scenarioTitle: loaded.title,
+      domain: loaded.domain,
+      world: loaded.world,
+      baseScenario: loaded.baseScenario,
+      airUnits: loaded.airUnits,
+      spaceObjects: loaded.spaceObjects,
+      spaceStations: loaded.spaceStations,
+      selectedId: loaded.selectedId,
+    });
+    setScenarioOrigin(origin);
+    setOpenError(null);
+    setDemoBrowserOpen(false);
+  }, [hydrateWorkspace, invalidateRun, setScenarioOrigin]);
+
+  async function loadScenario(name: string, list?: ScenarioSummary[]) {
     try {
       const data =
         name === "empty-space"
           ? ((await api.getEmptySpace()) as Record<string, unknown>)
           : ((await api.getScenario(name)) as Record<string, unknown>);
-
-      let catalogue: Record<string, Record<string, unknown>> = {};
-      if (needsCatalogue(data)) {
-        try {
-          catalogue = catalogueIndex(await api.getCatalogue());
-        } catch {
-          /* fall back to the bare reference */
-        }
-      }
-
-      const loaded = buildEditorState({
+      await prepareScenario(
         name,
         data,
-        summary: (list ?? scenarios).find((s) => s.name === name),
-        presets: currentPresets,
-        catalogue,
-        newId: uid,
-      });
-
-      hydrateWorkspace({
-        scenarioName: name,
-        scenarioTitle: loaded.title,
-        domain: loaded.domain,
-        world: loaded.world,
-        baseScenario: loaded.baseScenario,
-        airUnits: loaded.airUnits,
-        spaceObjects: loaded.spaceObjects,
-        spaceStations: loaded.spaceStations,
-        selectedId: loaded.selectedId,
-      });
+        null,
+        (list ?? scenarios).find((s) => s.name === name),
+      );
     } catch (e: unknown) {
-      setBootError(e instanceof Error ? e.message : String(e));
+      setOpenError(openErrorMessage(e));
     }
   }
 
@@ -122,7 +151,6 @@ export default function Home() {
         const [sc, pr] = await Promise.all([api.listScenarios(), api.getPresets()]);
         setScenarios(sc);
         setPresets(pr);
-        await loadScenario("orbital_watch", sc);
       } catch (e: unknown) {
         setBootError(e instanceof Error ? e.message : String(e));
       } finally {
@@ -130,6 +158,61 @@ export default function Home() {
       }
     })();
   }, []);
+
+  const openDemo = useCallback(async (demoId: string) => {
+    const demo = DEMO_BATTLES.find((entry) => entry.id === demoId);
+    if (!demo) {
+      setOpenError("That demo is not in the demo manifest.");
+      return;
+    }
+    setOpeningFile(true);
+    setOpenError(null);
+    try {
+      const response = await fetch(demo.fixturePath);
+      if (!response.ok) throw new Error(`Could not open ${demo.title} (${response.status}).`);
+      const data = (await response.json()) as Record<string, unknown>;
+      await prepareScenario(demo.id, data, "DEMO");
+    } catch (e: unknown) {
+      setOpenError(openErrorMessage(e));
+    } finally {
+      setOpeningFile(false);
+    }
+  }, [prepareScenario]);
+
+  const importJsonFile = useCallback(async (file: File | undefined) => {
+    if (!file) return;
+    setOpeningFile(true);
+    setOpenError(null);
+    try {
+      if (!file.name.toLowerCase().endsWith(".json")) {
+        throw new Error("Choose a .json scenario or replay file.");
+      }
+      const opened = parseOpenedJson(await file.text());
+      if (opened.kind === "replay") {
+        let result: RunResult;
+        if (opened.data.format === "minisim-replay-1") {
+          result = {
+            domain: "air-ground",
+            replay: opened.data as unknown as Extract<RunResult, { domain: "air-ground" }>["replay"],
+            report: "Imported replay",
+          };
+        } else {
+          result = opened.data as unknown as RunResult;
+        }
+        invalidateRun();
+        setRunResult(result);
+        setScenarioOrigin("REPLAY");
+        setDemoBrowserOpen(false);
+        setOpenError(null);
+      } else {
+        await prepareScenario(file.name.replace(/\.json$/i, ""), opened.data, null);
+      }
+    } catch (e: unknown) {
+      setOpenError(openErrorMessage(e));
+    } finally {
+      setOpeningFile(false);
+    }
+  }, [invalidateRun, prepareScenario, setRunResult, setScenarioOrigin]);
 
   // ---- add an asset from a preset ----
   const addAsset = useCallback(
@@ -251,14 +334,21 @@ export default function Home() {
   // screen no longer describes the scenario and is dropped.
   useEffect(() => {
     return useStore.subscribe((state, prev) => {
-      if (!state.runResult) return;
       const changed =
         state.domain !== prev.domain ||
         state.scenarioName !== prev.scenarioName ||
+        state.worldWidth !== prev.worldWidth ||
+        state.worldHeight !== prev.worldHeight ||
+        state.end_time !== prev.end_time ||
+        state.dt !== prev.dt ||
         state.airUnits !== prev.airUnits ||
         state.spaceObjects !== prev.spaceObjects ||
         state.spaceStations !== prev.spaceStations;
-      if (changed) invalidateRun();
+      if (!changed) return;
+      if (state.scenarioOrigin && state.scenarioOrigin === prev.scenarioOrigin) {
+        state.setScenarioOrigin(null);
+      }
+      if (state.runResult) invalidateRun();
     });
   }, [invalidateRun]);
 
@@ -282,6 +372,7 @@ export default function Home() {
   // ---- status line ----
   const status = useMemo(() => {
     if (bootError) return { text: `boot error: ${bootError}`, color: "text-[#e0524a]" };
+    if (openError) return { text: `open error: ${openError}`, color: "text-[#e0524a]" };
     if (scenariosLoading) return { text: "loading scenarios…", color: "text-[#7a8699]" };
     if (isRunning) return { text: "running simulation…", color: "text-[#f5b73d]" };
     if (runError) return { text: `run error: ${runError}`, color: "text-[#e0524a]" };
@@ -302,8 +393,13 @@ export default function Home() {
       const label = typeof replay.name === "string" && replay.name !== "" ? replay.name : "air-ground";
       return { text: `${label}: winner=${replay.winner ?? "—"} · ${units} units · ${events} events`, color: "text-[#1f8a70]" };
     }
-    return { text: `scenario: ${scenarioName} — press Run (or Enter) to simulate`, color: "text-[#7a8699]" };
-  }, [bootError, scenariosLoading, isRunning, runError, runResult, scenarioName]);
+    return {
+      text: scenarioName
+        ? `scenario: ${scenarioName} — press Run (or Enter) to simulate`
+        : "No scenario loaded — File > Open / Demo Battles",
+      color: "text-[#7a8699]",
+    };
+  }, [bootError, openError, scenariosLoading, isRunning, runError, runResult, scenarioName]);
 
   return (
     <div className="h-screen w-screen flex flex-col bg-[#0b0f1a] text-[#d6dde8] overflow-hidden">
@@ -311,6 +407,11 @@ export default function Home() {
       <header className="h-10 flex items-center px-3 border-b border-[#243049] bg-[#0f1320] shrink-0">
         <div className="flex items-center gap-2">
           <div className="font-semibold text-sm tracking-tight">Wargaming Simulator</div>
+          {scenarioOrigin && (
+            <span className="rounded border border-[#f5b73d]/50 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-[#f5b73d]">
+              {scenarioOrigin}
+            </span>
+          )}
           <span className="text-[10px] text-[#7a8699] ml-2">mission-level wargame · air / ground / space</span>
         </div>
         <div className="flex-1" />
@@ -323,6 +424,32 @@ export default function Home() {
         </div>
         <div className="flex-1" />
         <div className="flex items-center gap-2">
+          <div className="relative">
+            <button
+              onClick={() => setFileMenuOpen((open) => !open)}
+              className="px-2 py-1 rounded border border-[#243049] text-[11px] hover:border-[#f5b73d]"
+              aria-haspopup="menu"
+              aria-expanded={fileMenuOpen}
+            >
+              File
+            </button>
+            {fileMenuOpen && (
+              <div role="menu" className="absolute right-0 top-full z-20 mt-1 w-52 rounded border border-[#243049] bg-[#0f1320] p-1 shadow-xl">
+                <button
+                  role="menuitem"
+                  onClick={() => {
+                    setFileMenuOpen(false);
+                    setOpenError(null);
+                    setDemoBrowserOpen(true);
+                  }}
+                  className="w-full flex items-center gap-2 rounded px-2 py-2 text-left text-[11px] hover:bg-[#1c2333]"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#f5b73d]" />
+                  Open / Demo Battles…
+                </button>
+              </div>
+            )}
+          </div>
           {domain === "air-ground" && (
             <label
               className="flex items-center gap-1 text-[10px] text-[#7a8699]"
@@ -380,6 +507,91 @@ export default function Home() {
         {/* center: 3D viewer (embedded original minisim Replay) */}
         <main className="relative bg-[#05080f] grid-bg min-h-0">
           <Viewer3D result={runResult} resetVersion={viewerResetVersion} />
+          {demoBrowserOpen && (
+            <div className="fixed inset-0 z-30 flex items-center justify-center bg-[#05080f]/80 p-6">
+              <section
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="demo-browser-title"
+                className="max-h-full w-full max-w-3xl overflow-auto rounded-lg border border-[#243049] bg-[#0f1320] p-5 shadow-2xl"
+              >
+                <div className="mb-4 flex items-start justify-between">
+                  <div>
+                    <h2 id="demo-browser-title" className="text-base font-semibold text-[#f5b73d]">
+                      Open / Demo Battles
+                    </h2>
+                    <p className="mt-1 text-[11px] text-[#7a8699]">
+                      Choose a curated scenario, or import a local scenario/replay JSON. Opening a demo does not alter a draft unless selected.
+                    </p>
+                  </div>
+                  <button
+                    onClick={() => {
+                      setDemoBrowserOpen(false);
+                      setOpenError(null);
+                    }}
+                    className="rounded p-1 text-[#7a8699] hover:text-[#d6dde8]"
+                    aria-label="Close demo browser"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                {openError && (
+                  <div role="alert" className="mb-3 rounded border border-[#e0524a]/50 bg-[#e0524a]/10 px-3 py-2 text-[11px] text-[#e06c75]">
+                    {openError}
+                  </div>
+                )}
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {DEMO_BATTLES.map((demo) => (
+                    <article key={demo.id} className="rounded border border-[#243049] bg-[#0b0f1a] p-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <h3 className="text-[12px] font-semibold text-[#d6dde8]">{demo.title}</h3>
+                          <p className="mt-1 text-[10px] leading-relaxed text-[#7a8699]">{demo.summary}</p>
+                        </div>
+                        <span className="shrink-0 font-mono text-[9px] text-[#f5b73d]">{demo.id}</span>
+                      </div>
+                      <div className="mt-2 flex flex-wrap gap-1">
+                        {demo.domainTags.map((tag) => (
+                          <span key={tag} className="rounded bg-[#1c2333] px-1.5 py-0.5 text-[9px] text-[#9aa8bc]">{tag}</span>
+                        ))}
+                      </div>
+                      <div className="mt-2 text-[10px] text-[#7a8699]">
+                        {Math.round(demo.durationSeconds / 60)} min · {demo.scale}
+                      </div>
+                      <button
+                        onClick={() => void openDemo(demo.id)}
+                        disabled={openingFile}
+                        className="mt-3 rounded bg-[#1f8a70] px-2.5 py-1 text-[10px] font-semibold text-[#0b0f1a] hover:bg-[#1f8a70]/90 disabled:opacity-50"
+                      >
+                        {openingFile ? "Opening…" : "Open demo"}
+                      </button>
+                    </article>
+                  ))}
+                </div>
+                <div className="mt-4 flex items-center justify-between border-t border-[#243049] pt-3">
+                  <span className="text-[10px] text-[#7a8699]">Demo loads carry a DEMO tag until the scenario is edited.</span>
+                  <button
+                    onClick={() => importFileRef.current?.click()}
+                    disabled={openingFile}
+                    className="rounded border border-[#243049] px-3 py-1.5 text-[10px] hover:border-[#f5b73d] disabled:opacity-50"
+                  >
+                    Import JSON…
+                  </button>
+                  <input
+                    ref={importFileRef}
+                    type="file"
+                    accept=".json,application/json"
+                    className="hidden"
+                    onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      void importJsonFile(file);
+                    }}
+                  />
+                </div>
+              </section>
+            </div>
+          )}
           {(debrief || debriefError || debriefBusy) && (
             <div className="absolute left-3 bottom-3 w-[420px] max-h-[50%] overflow-auto rounded border border-[#243049] bg-[#0f1320]/95 p-3 text-[11px] shadow-xl">
               <div className="flex items-center justify-between mb-1.5">

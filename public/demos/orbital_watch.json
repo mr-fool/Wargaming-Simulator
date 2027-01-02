@@ -1,0 +1,24 @@
+{
+  "domain": "space",
+  "name": "Orbital Watch: Contested LEO",
+  "dt": 20,
+  "end_time": 7200,
+  "settings": { "conjunction_km": 25, "collision_km": 0.2, "debris_per_object": 4, "avoid_km": 8, "avoid_dv_kms": 0.01 },
+  "objects": [
+    { "name": "Lookout-Alpha", "side": "blue", "orbit": { "alt_km": 520, "inc_deg": 53, "raan_deg": 15, "u_deg": 15 }, "avoid": true, "dv_kms": 0.08, "payload": { "type": "isr", "min_elev_deg": 12 }, "sensors": [{ "kind": "space", "range_km": 650, "sigma_km": 0.1, "p_detect": 0.92 }] },
+    { "name": "Lookout-Bravo", "side": "blue", "orbit": { "alt_km": 560, "inc_deg": 53, "raan_deg": 135, "u_deg": 145 }, "avoid": true, "dv_kms": 0.08, "payload": { "type": "isr", "min_elev_deg": 12 }, "sensors": [{ "kind": "space", "range_km": 650, "sigma_km": 0.1, "p_detect": 0.92 }] },
+    { "name": "Lookout-Charlie", "side": "blue", "orbit": { "alt_km": 620, "inc_deg": 70, "raan_deg": 250, "u_deg": 270 }, "payload": { "type": "isr", "min_elev_deg": 15 } },
+    { "name": "Courier", "side": "blue", "orbit": { "alt_km": 450, "inc_deg": 53, "raan_deg": 15, "u_deg": 10 }, "dv_kms": 0.3, "sequence": [{ "at": 1200, "do": "hohmann", "alt_km": 540 }] },
+    { "name": "Shadow-1", "side": "red", "orbit": { "alt_km": 525, "inc_deg": 53, "raan_deg": 15, "u_deg": 48 }, "dv_kms": 0.6, "sequence": [{ "at": 2400, "do": "rendezvous", "target": "Lookout-Alpha", "tof_s": 1800, "standoff_km": 15 }] },
+    { "name": "Shadow-2", "side": "red", "orbit": { "alt_km": 610, "inc_deg": 70, "raan_deg": 250, "u_deg": 285 }, "dv_kms": 0.4 },
+    { "name": "Relay-North", "side": "blue", "orbit": { "alt_km": 900, "inc_deg": 98, "raan_deg": 320, "u_deg": 45 }, "payload": { "type": "relay", "min_elev_deg": 10 } },
+    { "name": "Debris-Track", "side": "none", "kind": "debris", "orbit": { "alt_km": 540, "inc_deg": 53, "raan_deg": 18, "u_deg": 210 }, "signature": 1.3 }
+  ],
+  "stations": [
+    { "name": "Polar Radar", "side": "blue", "lat": 68, "lon": -35, "sensors": [{ "kind": "radar", "range_km": 4000, "min_elev_deg": 8, "sigma_km": 0.1, "p_detect": 0.94 }] },
+    { "name": "Island Optical", "side": "blue", "lat": 18, "lon": 145, "sensors": [{ "kind": "optical", "range_km": 40000, "min_elev_deg": 20, "sigma_km": 0.3, "p_detect": 0.82 }] },
+    { "name": "Steppe Radar", "side": "red", "lat": 48, "lon": 76, "sensors": [{ "kind": "radar", "range_km": 3600, "min_elev_deg": 10, "sigma_km": 0.15, "p_detect": 0.9 }] },
+    { "name": "Coastal Optical", "side": "blue", "lat": -22, "lon": 113, "sensors": [{ "kind": "optical", "range_km": 40000, "min_elev_deg": 18, "sigma_km": 0.5, "p_detect": 0.78 }] }
+  ],
+  "targets": [{ "name": "Relay Arc", "lat": 35, "lon": 45 }, { "name": "Polar Pass", "lat": 70, "lon": -20 }]
+}

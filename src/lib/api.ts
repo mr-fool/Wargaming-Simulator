@@ -165,6 +165,8 @@ export const api = {
   getCatalogue: () => getJson<Catalogue>("/catalogue"),
   getPresets: () => getJson<Record<string, Preset>>("/presets"),
 
+  validateScenario: (scenario: Record<string, unknown>) =>
+    postJson<{ valid: true }>("/validate-scenario", scenario),
   verifyMission: (body: { scenario: Record<string, unknown>; object: string }) => postJson<VerifyResult>("/verify-mission", body),
 
   run: (body: { scenario: Record<string, unknown>; seed?: number }) =>

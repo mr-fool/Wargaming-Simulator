@@ -1,0 +1,52 @@
+{
+  "domain": "air-ground",
+  "name": "Triad Convergence",
+  "world": { "width": 300, "height": 200 },
+  "dt": 2,
+  "end_time": 2400,
+  "templates": {
+    "fighter": {
+      "kind": "fighter", "domain": "air", "symbol": "f", "max_speed": 0.27, "hp": 1, "altitude": 9, "fuel": 1000,
+      "sensors": [{ "name": "fighter radar", "range_km": 65, "p_detect": 0.85, "scan_s": 4, "domains": ["air"] }],
+      "weapons": [{ "name": "air missile", "range_km": 38, "speed_kms": 1, "pk": 0.5, "damage": 1, "ammo": 4, "reload_s": 8, "domains": ["air"] }],
+      "behaviors": ["engage", "retreat", "patrol", "hold"]
+    },
+    "drone": {
+      "kind": "drone", "domain": "air", "symbol": "d", "icon": "drone", "max_speed": 0.15, "hp": 1, "altitude": 0.6, "fuel": 600, "expendable": true,
+      "behaviors": ["orders", { "name": "one_way_attack", "pk": 0.7, "damage": 2, "blast_km": 1.5, "seek_km": 30 }]
+    },
+    "radar": {
+      "kind": "radar", "domain": "ground", "symbol": "r", "hp": 2,
+      "sensors": [{ "name": "objective radar", "range_km": 100, "p_detect": 0.9, "scan_s": 5, "domains": ["air"] }],
+      "behaviors": ["hold"]
+    },
+    "launcher": {
+      "kind": "launcher", "domain": "ground", "symbol": "l", "hp": 2,
+      "sensors": [{ "name": "fire control", "range_km": 50, "p_detect": 0.8, "scan_s": 4, "domains": ["air"] }],
+      "weapons": [{ "name": "interceptor", "range_km": 38, "speed_kms": 0.9, "pk": 0.42, "damage": 1, "ammo": 6, "reload_s": 12, "domains": ["air"] }],
+      "behaviors": ["engage", "hold"]
+    }
+  },
+  "platforms": [
+    { "name": "Shield-1", "template": "fighter", "side": "blue", "pos": [20, 150], "waypoints": [[145, 145], [225, 105]] },
+    { "name": "Shield-2", "template": "fighter", "side": "blue", "pos": [20, 55], "waypoints": [[145, 60], [225, 100]] },
+    { "name": "Strike-1", "template": "drone", "side": "blue", "pos": [30, 125], "waypoints": [[180, 120], [245, 105]] },
+    { "name": "Strike-2", "template": "drone", "side": "blue", "pos": [30, 75], "waypoints": [[180, 80], [245, 105]] },
+    { "name": "Objective-Radar", "template": "radar", "side": "red", "pos": [245, 105] },
+    { "name": "Objective-Guard", "template": "launcher", "side": "red", "pos": [265, 105] },
+    { "name": "Reserve-1", "template": "fighter", "side": "red", "pos": [280, 160], "waypoints": [[210, 150], [150, 120]] },
+    { "name": "Reserve-2", "template": "fighter", "side": "red", "pos": [280, 45], "waypoints": [[210, 60], [150, 90]] }
+  ],
+  "space": {
+    "origin": { "lat": 35, "lon": 45 },
+    "satellites": [
+      { "name": "Overwatch-1", "side": "blue", "orbit": { "alt_km": 600, "inc_deg": 53, "pass_at_s": 300 }, "sensor": { "min_elev_deg": 25, "domains": ["ground"], "p_detect": 0.85, "scan_s": 8 } },
+      { "name": "Overwatch-2", "side": "blue", "orbit": { "alt_km": 800, "inc_deg": 70, "pass_at_s": 850 }, "sensor": { "min_elev_deg": 20, "domains": ["ground"], "p_detect": 0.8, "scan_s": 10 } },
+      { "name": "Shadow-Relay", "side": "red", "orbit": { "alt_km": 680, "inc_deg": 97, "pass_at_s": 1250 }, "sensor": { "min_elev_deg": 30, "domains": ["ground"], "p_detect": 0.72, "scan_s": 12 } }
+    ]
+  },
+  "stations": [
+    { "name": "Objective Sensor", "side": "red", "lat": 35, "lon": 45, "sensors": [{ "kind": "radar", "range_km": 120, "min_elev_deg": 5, "sigma_km": 0.5, "p_detect": 0.8 }] },
+    { "name": "Blue Relay Site", "side": "blue", "lat": 34.5, "lon": 44, "sensors": [{ "kind": "optical", "range_km": 200, "min_elev_deg": 10, "sigma_km": 0.6, "p_detect": 0.75 }] }
+  ]
+}

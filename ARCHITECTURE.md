@@ -14,7 +14,7 @@ The repository is organised as a multi-part application:
 
 The Electron desktop shell is the only runtime. It starts the backend and the Next.js dev server as child processes and loads the renderer in a BrowserWindow, so there is no standalone browser workflow to keep in step.
 
-**Single source of truth for simulation:** the Python engine under `mini-services/minisim-api/minisim_pkg/` is the only authoritative simulation. Frontend TypeScript code does request shaping (`scenarioBuilder.ts`) and preview/demo stand-ins (`engagementSim.ts`, `defaultAirDemo.ts`), never physics or engagement resolution that user-visible results depend on.
+**Single source of truth for simulation:** the Python engine under `mini-services/minisim-api/minisim_pkg/` is the only authoritative simulation. Frontend TypeScript shapes requests (`scenarioBuilder.ts`); preview helpers are not used to inject a scenario or substitute for a run.
 
 ## 2. Repository map
 
@@ -22,13 +22,14 @@ The Electron desktop shell is the only runtime. It starts the backend and the Ne
 |---|---|---|
 | `src/` | Frontend application source | Next.js/TypeScript application code. Inspect this directory for current route, component, and library names. |
 | `src/lib/scenarioBuilder.ts` | Request shaping for `/run` and `/verify-mission` | Builds the scenario JSON from editor store state (domain selection, orbit normalization, template backfill). **Not simulation.** |
-| `src/lib/engagementSim.ts` | Preview-only demo stand-in | Fake engagement used by `Viewer3D` only when a scenario has no air/ground units. Not authoritative. See top-of-file note. |
-| `src/lib/defaultAirDemo.ts` | Preview-only default Overwatch demo data | Scenario data + frames for the demo above. Not authoritative. See top-of-file note. |
-| `src/components/Viewer3D.tsx` | Replay viewer wrapper | Embeds `public/viewer.html` in an iframe, builds combined `minisim-replay-1` payloads for air/ground + space satellites, normalizes orbital elements, injects the default air demo when a space scenario has no air/ground units. |
+| `src/lib/engagementSim.ts` | Legacy preview helper | Not used as an automatic fallback by `Viewer3D`. |
+| `src/lib/defaultAirDemo.ts` | Legacy Overwatch preview data | Not loaded automatically; demos are opened explicitly from the File menu. |
+| `src/components/Viewer3D.tsx` | Replay viewer wrapper | Embeds `public/viewer.html` in an iframe, builds combined `minisim-replay-1` payloads for air/ground + space satellites, and normalizes orbital elements. It does not inject demo assets or load a scenario at startup. |
 | `public/` | Static assets | Frontend-served assets such as `viewer.html` and `logo.svg`. |
 | `electron/` | Desktop integration | `main.cjs` (startup, IPC, llama-server lifecycle), `validate.cjs` (pure guards), `ports.cjs` (listeners on a port, and stopping only the ones that belong to this checkout). |
 | `src/components/Editor.tsx` | Editor panel entry | Chooses the domain section; the sections themselves live in `src/components/editor/` (`space/`, `air/`, and shared `ui.tsx`). |
-| `src/lib/scenarioImport.ts` | Scenario file → editor state | Pure mapping used by `page.tsx` when a scenario is loaded, including catalogue references and preset identity. |
+| `src/lib/scenarioImport.ts` | Scenario/replay import | Pure mapping and JSON classification used by `page.tsx`; scenario files are checked by `/validate-scenario` before replacing editor state. |
+| `src/lib/demoBattles.ts` | Demo Battle manifest | Five curated scenario entries and their metadata; scenario fixtures live in `public/demos/`. |
 | `src/lib/assetFactory.ts` | Preset → new asset | Pure creation of a unit/satellite/station from a preset, including spawn geometry. |
 | `mini-services/minisim-api/` | Backend service | Separate Node.js project; coordinates requests that require the Python engine. Entry point: `index.ts`. |
 | `mini-services/minisim-api/index.ts` | Server wiring | Creates the HTTP server, applies the request guards, dispatches to a route, sweeps orphaned run artifacts at startup. No endpoint logic lives here. |
