@@ -39,16 +39,14 @@ export default function Home() {
   const domain = useStore((s) => s.domain);
   const presets = useStore((s) => s.presets);
   const setPresets = useStore((s) => s.setPresets);
-  const setScenario = useStore((s) => s.setScenario);
+  const hydrateWorkspace = useStore((s) => s.hydrateWorkspace);
   const scenarioName = useStore((s) => s.scenarioName);
   const airUnits = useStore((s) => s.airUnits);
   const spaceObjects = useStore((s) => s.spaceObjects);
   const spaceStations = useStore((s) => s.spaceStations);
-  const setDomain = useStore((s) => s.setDomain);
   const addAirUnit = useStore((s) => s.addAirUnit);
   const addSpaceObject = useStore((s) => s.addSpaceObject);
   const addSpaceStation = useStore((s) => s.addSpaceStation);
-  const setWorld = useStore((s) => s.setWorld);
   const isRunning = useStore((s) => s.isRunning);
   const runError = useStore((s) => s.runError);
   const runResult = useStore((s) => s.runResult);
@@ -101,10 +99,11 @@ export default function Home() {
         newId: uid,
       });
 
-      setScenario(name, loaded.title);
-      setDomain(loaded.domain);
-      setWorld(loaded.world);
-      useStore.setState({
+      hydrateWorkspace({
+        scenarioName: name,
+        scenarioTitle: loaded.title,
+        domain: loaded.domain,
+        world: loaded.world,
         baseScenario: loaded.baseScenario,
         airUnits: loaded.airUnits,
         spaceObjects: loaded.spaceObjects,
@@ -185,11 +184,12 @@ export default function Home() {
   // ---- start a brand-new empty scenario from scratch ----
   const newScenario = useCallback(
     (kind: "space" | "air-ground") => {
-      setDomain(kind);
-      setScenario(kind === "space" ? "new-space-scenario" : "new-battle-scenario", kind === "space" ? "New Space Scenario" : "New Battle Scenario");
-      setWorld({ width: 300, height: 200, end_time: kind === "space" ? 7200 : 3600, dt: kind === "space" ? 10 : 2 });
       invalidateRun();
-      useStore.setState({
+      hydrateWorkspace({
+        scenarioName: kind === "space" ? "new-space-scenario" : "new-battle-scenario",
+        scenarioTitle: kind === "space" ? "New Space Scenario" : "New Battle Scenario",
+        domain: kind,
+        world: { width: 300, height: 200, end_time: kind === "space" ? 7200 : 3600, dt: kind === "space" ? 10 : 2 },
         baseScenario: null,
         airUnits: [],
         spaceObjects: [],
@@ -197,7 +197,7 @@ export default function Home() {
         selectedId: null,
       });
     },
-    [setDomain, setScenario, setWorld, invalidateRun],
+    [hydrateWorkspace, invalidateRun],
   );
 
   // ---- run the current scenario ----
