@@ -44,7 +44,7 @@
     { "name": "Coast-South", "template": "coastal-radar", "side": "red", "pos": [205, 50] },
     { "name": "Battery-North", "template": "battery", "side": "red", "pos": [250, 150] },
     { "name": "Battery-South", "template": "battery", "side": "red", "pos": [250, 50] },
-    { "name": "Interceptor-North", "template": "escort", "side": "red", "pos": [160, 125] },
-    { "name": "Interceptor-South", "template": "escort", "side": "red", "pos": [160, 75] }
+    { "name": "Interceptor-North", "template": "escort", "side": "red", "pos": [160, 125], "waypoints": [[110, 125], [75, 125]] },
+    { "name": "Interceptor-South", "template": "escort", "side": "red", "pos": [160, 75], "waypoints": [[110, 75], [75, 75]] }
   ]
 }

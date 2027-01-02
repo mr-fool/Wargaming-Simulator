@@ -14,6 +14,7 @@ import _harness
 sys.path.insert(0, str(_harness.API / "minisim_pkg"))
 
 from minisim import space as space_mod            # noqa: E402
+from minisim import scenario as scenario_mod      # noqa: E402
 from minisim.sim import LOITER, Platform, Simulation, Track, Weapon  # noqa: E402
 
 
@@ -34,6 +35,26 @@ def _platform(sim, name, side, pos=(0.0, 0.0), weapons=(), **kwargs):
 
 def _track(name, side="red", pos=(0.0, 0.0, 0.0), domain="air"):
     return Track(name, side, "fighter", domain, pos, 0.0)
+
+
+def test_demo_mobile_units_move_and_turn_toward_each_other_at_start():
+    demos = _harness.ROOT / "public" / "demos"
+    cases = (
+        ("black_sky_jam.json", "Escort-1", "Interceptor-North", "Coast-North"),
+        ("iron_corridor.json", "Spear-1", "Guard-1", "North-Search"),
+    )
+    for filename, blue_name, red_name, static_name in cases:
+        sim = scenario_mod.load(str(demos / filename), outputs=False)
+        blue, red, static = (sim.platforms[name] for name in (blue_name, red_name, static_name))
+        blue_start, red_start, static_start = blue.pos, red.pos, static.pos
+
+        sim.step()
+
+        assert blue.pos[0] > blue_start[0]
+        assert abs(blue.heading) < 15
+        assert red.pos[0] < red_start[0]
+        assert red.heading > 165
+        assert static.pos == static_start
 
 
 # --- F1: a winner is only declared when a fight was possible -----------------
