@@ -2,7 +2,6 @@
 import { useEffect, useRef, useCallback, useMemo } from "react";
 import type { RunResult } from "@/lib/types";
 import { useStore } from "@/lib/store";
-import { buildDefaultAirDemo } from "@/lib/defaultAirDemo";
 
 interface Props {
   result: RunResult | null;
@@ -101,7 +100,7 @@ function toSatellite(o: any) {
   };
 }
 
-function buildCombinedShell(opts: {
+export function buildCombinedShell(opts: {
   runResult: any | null;
   spaceObjects: any[];
   spaceStations: any[];
@@ -197,20 +196,6 @@ function buildCombinedShell(opts: {
     sides = Array.from(
       new Set(airUnits.map((u: any) => u.side).filter(Boolean)),
     ) as string[];
-  }
-
-  // Default demo: satellites present but no air/ground -> inject Overwatch.
-  if (platforms.length === 0 && !agReplay && satellites.length > 0) {
-    const demo = buildDefaultAirDemo(end);
-    platforms = demo.platforms;
-    frames = demo.frames;
-    terrain = demo.terrain;
-    events = demo.events;
-    shots = demo.shots;
-    winner = demo.winner;
-    losses = demo.losses;
-    end = demo.end;
-    sides = ["blue", "red"];
   }
 
   const allSides = Array.from(
