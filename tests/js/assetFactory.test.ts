@@ -10,6 +10,7 @@ import {
   createStationFromPreset,
   spawnPoint,
   spreadOrbit,
+  satellitePresetLabel,
 } from "../../src/lib/assetFactory.js";
 import type { Preset } from "../../src/lib/types.js";
 
@@ -111,6 +112,8 @@ test("editing a new unit's template does not mutate the preset", () => {
 test("a new satellite takes the preset orbit and a numbered name", () => {
   const obj = createSpaceObjectFromPreset("leo-sat", SAT, { existingCount: 0, newId });
   assert.equal(obj.name, "Sat-1");
+  assert.equal(obj.presetKey, "leo-sat");
+  assert.equal(satellitePresetLabel(obj.presetKey, SAT), "leo-sat · LEO satellite");
   assert.deepEqual(obj.orbit, { alt_km: 550, inc_deg: 97, raan_deg: 0, u_deg: 0 });
   assert.equal(obj.dv_kms, 0.2);
   assert.equal(obj.avoid, false);

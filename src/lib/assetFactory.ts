@@ -57,6 +57,12 @@ export interface SpawnOptions {
   newId: IdFactory;
 }
 
+/** Stable sidebar and inspector label for a satellite preset. */
+export function satellitePresetLabel(presetKey: string, preset?: Preset): string {
+  if (!preset?.label) return presetKey;
+  return `${presetKey} · ${preset.label}`;
+}
+
 /** A satellite from a `type: "space"` preset. */
 export function createSpaceObjectFromPreset(
   presetKey: string,

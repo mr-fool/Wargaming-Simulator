@@ -3,6 +3,7 @@ import { useStore } from "@/lib/store";
 import type { ScenarioSummary } from "@/lib/types";
 import { Satellite, Plane, Radio, Trash2, Plus, Folder, FolderOpen, Radar } from "lucide-react";
 import { useState } from "react";
+import { satellitePresetLabel } from "@/lib/assetFactory";
 
 interface Props {
   scenarios: ScenarioSummary[];
@@ -148,7 +149,7 @@ export function ProjectTree({ scenarios, onPickScenario, onAddAsset, onNewScenar
               side="blue"
               open={openSections.blue}
               onToggle={() => toggle("blue")}
-              entries={spaceObjects.filter((o) => o.side === "blue").map((o) => ({ id: o.id, name: o.name, kind: "satellite" }))}
+              entries={spaceObjects.filter((o) => o.side === "blue").map((o) => ({ id: o.id, name: o.name, kind: satellitePresetLabel(o.presetKey, presets?.[o.presetKey]) }))}
               selectedId={selectedId}
               onSelect={setSelected}
               onRemove={removeSpaceObject}
@@ -157,7 +158,7 @@ export function ProjectTree({ scenarios, onPickScenario, onAddAsset, onNewScenar
               side="red"
               open={openSections.red}
               onToggle={() => toggle("red")}
-              entries={spaceObjects.filter((o) => o.side === "red").map((o) => ({ id: o.id, name: o.name, kind: "satellite" }))}
+              entries={spaceObjects.filter((o) => o.side === "red").map((o) => ({ id: o.id, name: o.name, kind: satellitePresetLabel(o.presetKey, presets?.[o.presetKey]) }))}
               selectedId={selectedId}
               onSelect={setSelected}
               onRemove={removeSpaceObject}
@@ -280,6 +281,9 @@ function SideSection({
           <button onClick={() => onSelect(e.id)} className="flex-1 text-left flex items-center">
             <Plane className="inline w-3 h-3 mr-1" /> {e.name}
             <span className={`ml-2 text-[10px] ${colorClass}`}>{side[0].toUpperCase()}</span>
+            <span className="ml-2 text-[9px] text-[#7a8699] truncate" title={`${e.name} — ${e.kind}`}>
+              {e.kind}
+            </span>
           </button>
           <button
             onClick={() => onRemove(e.id)}
