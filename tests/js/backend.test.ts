@@ -187,6 +187,48 @@ test("GET /health reports the listening port", async () => {
   assert.equal(typeof body.ts, "number");
 });
 
+test("a backend port conflict exits with a readable error instead of an unhandled server error", async () => {
+  const child = spawn(
+    process.execPath,
+    ["--import", "tsx", join(ROOT, "mini-services", "minisim-api", "index.ts")],
+    {
+      cwd: ROOT,
+      env: {
+        ...process.env,
+        PORT: String(PORT),
+        PYTHON_BIN: PYTHON,
+        LLAMA_URL: UNREACHABLE_LLAMA,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let output = "";
+  child.stdout?.on("data", (chunk: Buffer) => {
+    output += chunk.toString("utf8");
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    output += chunk.toString("utf8");
+  });
+  const exitCode = await new Promise<number | null>((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      child.kill();
+      reject(new Error("backend did not exit after failing to bind its occupied port"));
+    }, 10000);
+    child.once("error", (error) => {
+      clearTimeout(timeout);
+      reject(error);
+    });
+    child.once("exit", (code) => {
+      clearTimeout(timeout);
+      resolve(code);
+    });
+  });
+
+  assert.notEqual(exitCode, 0);
+  assert.match(output, /failed to listen on 127\.0\.0\.1:3031: EADDRINUSE/);
+  assert.doesNotMatch(output, /Unhandled 'error' event/);
+});
+
 test("GET /presets offers the editor's unit templates", async () => {
   const response = await get("/presets");
   assert.equal(response.status, 200);
