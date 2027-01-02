@@ -1,6 +1,6 @@
 "use client";
 import { create } from "zustand";
-import type { Domain, Preset, RunResult, VerifyResult } from "./types";
+import type { ApiErrorDetails, Domain, Preset, RunResult, VerifyResult } from "./types";
 
 // ---- unit / satellite entries (the right-hand editor's data) ----------------
 
@@ -114,7 +114,9 @@ interface AppState {
 
   // verify state (per object — keyed by object id)
   verifyResults: Record<string, VerifyResult>;
+  verifyErrors: Record<string, ApiErrorDetails>;
   setVerifyResult: (objectId: string, r: VerifyResult) => void;
+  setVerifyError: (objectId: string, e: ApiErrorDetails | null) => void;
 
   // presets cache
   presets: Record<string, Preset> | null;
@@ -192,8 +194,20 @@ export const useStore = create<AppState>((set) => ({
   setRunResult: (r) => set({ runResult: r }),
 
   verifyResults: {},
+  verifyErrors: {},
   setVerifyResult: (objectId, r) =>
-    set((s) => ({ verifyResults: { ...s.verifyResults, [objectId]: r } })),
+    set((s) => ({
+      verifyResults: { ...s.verifyResults, [objectId]: r },
+      verifyErrors: Object.fromEntries(
+        Object.entries(s.verifyErrors).filter(([id]) => id !== objectId),
+      ),
+    })),
+  setVerifyError: (objectId, e) =>
+    set((s) => ({
+      verifyErrors: e
+        ? { ...s.verifyErrors, [objectId]: e }
+        : Object.fromEntries(Object.entries(s.verifyErrors).filter(([id]) => id !== objectId)),
+    })),
 
   presets: null,
   setPresets: (p) => set({ presets: p }),

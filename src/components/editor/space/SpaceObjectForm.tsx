@@ -2,7 +2,7 @@
 /** Editor for one satellite: identity, orbit, capabilities, mission, verification. */
 import { useState } from "react";
 import { Rocket } from "lucide-react";
-import { api } from "@/lib/api";
+import { api, formatVerificationRow, toApiErrorDetails } from "@/lib/api";
 import { buildCurrentSpaceScenario, defaultPassTime } from "@/lib/scenarioBuilder";
 import { useStore } from "@/lib/store";
 import type { Preset } from "@/lib/types";
@@ -21,17 +21,19 @@ export function SpaceObjectForm({
   // Position in the list sets the default pass time over a battle (5 min, 10 min, ...).
   const satIndex = useStore((s) => s.spaceObjects.findIndex((o) => o.id === obj.id));
   const verifyResults = useStore((s) => s.verifyResults);
+  const verifyErrors = useStore((s) => s.verifyErrors);
   const setVerifyResult = useStore((s) => s.setVerifyResult);
+  const setVerifyError = useStore((s) => s.setVerifyError);
   const verify = verifyResults[obj.id];
+  const verifyError = verifyErrors[obj.id];
   const [verifying, setVerifying] = useState(false);
-  const [verifyError, setVerifyError] = useState<string | null>(null);
 
   // A hand-written or scratch object may arrive without orbit/sequence fields.
   const orbit = obj.orbit ?? {};
 
   async function doVerify() {
     setVerifying(true);
-    setVerifyError(null);
+    setVerifyError(obj.id, null);
     try {
       // Send the whole scenario so Verify runs the same engine steps as Run,
       // with every other object (rendezvous targets included) in place.
@@ -39,7 +41,7 @@ export function SpaceObjectForm({
       const res = await api.verifyMission({ scenario, object: obj.name });
       setVerifyResult(obj.id, res);
     } catch (e: unknown) {
-      setVerifyError(e instanceof Error ? e.message : String(e));
+      setVerifyError(obj.id, toApiErrorDetails(e));
     } finally {
       setVerifying(false);
     }
@@ -49,7 +51,7 @@ export function SpaceObjectForm({
     <div className="h-full flex flex-col text-xs">
       <Header
         title={`${obj.name}`}
-        subtitle={`${obj.side.toUpperCase()} · ${preset?.label ?? obj.presetKey}`}
+        subtitle={`${obj.side.toUpperCase()} · ${preset?.label ?? obj.presetKey} · ${obj.presetKey}`}
         icon={<Rocket className="w-3.5 h-3.5" />}
       />
 
@@ -217,7 +219,27 @@ export function SpaceObjectForm({
               {verifying ? "Verifying..." : "Verify Mission"}
             </button>
           </div>
-          {verifyError && <div className="text-[10px] text-[#e0524a]">{verifyError}</div>}
+          {verifyError && (
+            <div className="text-[10px] text-[#e0524a] space-y-1">
+              <div>
+                {verifyError.code ? `${verifyError.code}: ` : ""}
+                {verifyError.message}
+              </div>
+              {verifyError.issues?.map((issue, i) => (
+                <div key={i} className="rounded border border-[#5a2930] bg-[#170d12] px-2 py-1 font-mono">
+                  {issue.path && <span className="text-[#f5b73d]">{issue.path}</span>}
+                  {issue.path && " — "}
+                  {issue.code && <span>[{issue.code}] </span>}
+                  <span>{issue.message ?? "validation violation"}</span>
+                </div>
+              ))}
+              {verifyError.rows?.map((row, i) => (
+                <div key={i} className="rounded border border-[#5a2930] bg-[#170d12] px-2 py-1 font-mono">
+                  {formatVerificationRow(row)}
+                </div>
+              ))}
+            </div>
+          )}
           {verify && <VerifyResultView result={verify} />}
         </div>
       </div>

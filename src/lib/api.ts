@@ -9,6 +9,7 @@ import type {
   RunResult,
   ScenarioSummary,
   VerifyResult,
+  ApiErrorDetails,
 } from "./types";
 
 // ---- local-model endpoints -------------------------------------------------
@@ -65,6 +66,76 @@ const UNREACHABLE =
   `Cannot reach the backend at ${BASE}. The desktop app starts it automatically; ` +
   `restart the app if this persists.`;
 
+export class ApiError extends Error {
+  status: number;
+  code?: string;
+  issues?: ApiErrorDetails["issues"];
+  rows?: unknown[];
+  payload: Record<string, unknown>;
+
+  constructor(status: number, payload: Record<string, unknown>, fallback: string) {
+    const message =
+      typeof payload.error === "string"
+        ? payload.error
+        : typeof payload.message === "string"
+          ? payload.message
+          : fallback;
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.code = typeof payload.code === "string" ? payload.code : undefined;
+    this.issues = Array.isArray(payload.issues)
+      ? (payload.issues as ApiErrorDetails["issues"])
+      : undefined;
+    this.rows = Array.isArray(payload.rows) ? (payload.rows as unknown[]) : undefined;
+    this.payload = payload;
+  }
+}
+
+export function parseApiError(status: number, text: string): ApiError {
+  let payload: Record<string, unknown> = {};
+  try {
+    const parsed = JSON.parse(text) as unknown;
+    if (parsed && typeof parsed === "object") payload = parsed as Record<string, unknown>;
+  } catch {
+    /* plain-text responses are preserved as the fallback message */
+  }
+  return new ApiError(status, payload, text.trim() || `Request failed with status ${status}`);
+}
+
+export function toApiErrorDetails(error: unknown): ApiErrorDetails {
+  if (error instanceof ApiError) {
+    return {
+      message: error.message,
+      status: error.status,
+      code: error.code,
+      issues: error.issues,
+      rows: error.rows,
+      payload: error.payload,
+    };
+  }
+  return {
+    message: error instanceof Error ? error.message : String(error),
+  };
+}
+
+export function formatVerificationIssue(issue: NonNullable<ApiErrorDetails["issues"]>[number]): string {
+  const path = issue.path ? `${issue.path}: ` : "";
+  const code = issue.code ? ` [${issue.code}]` : "";
+  return `${path}${issue.message ?? "validation violation"}${code}`;
+}
+
+export function formatVerificationRow(row: unknown): string {
+  if (!row || typeof row !== "object") return String(row);
+  const value = row as Record<string, unknown>;
+  const label = typeof value.label === "string" ? value.label : "row";
+  const at = typeof value.at === "number" ? ` at ${value.at}s` : "";
+  const step = typeof value.step === "number" ? ` step ${value.step >= 0 ? value.step + 1 : "-"}` : "";
+  const why = typeof value.why === "string" ? `: ${value.why}` : "";
+  const dv = typeof value.dv_ms === "number" ? ` (${value.dv_ms} m/s)` : "";
+  return `${label}${step}${at}${dv}${why}`;
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let r: Response;
   try {
@@ -76,18 +147,8 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     throw new Error(UNREACHABLE);
   }
   if (!r.ok) {
-    // The backend sends {"error": "..."}; show just the message, shortened.
     const text = await r.text();
-    let msg = text;
-    try {
-      msg = (JSON.parse(text) as { error?: string }).error ?? text;
-    } catch {
-      /* not JSON */
-    }
-    // A Python traceback ends with the line that matters ("ValueError: ...").
-    const lines = msg.split("\n").map((l) => l.trim()).filter(Boolean);
-    const last = lines.length ? lines[lines.length - 1] : "(empty response)";
-    throw new Error(last.length > 300 ? last.slice(0, 300) + "…" : last);
+    throw parseApiError(r.status, text);
   }
   return r.json();
 }

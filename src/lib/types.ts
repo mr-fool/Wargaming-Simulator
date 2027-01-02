@@ -133,6 +133,22 @@ export interface VerifyRow {
   orbit_after: OrbitDict | null;
 }
 
+export interface VerificationIssue {
+  path?: string;
+  code?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
+export interface ApiErrorDetails {
+  message: string;
+  status?: number;
+  code?: string;
+  issues?: VerificationIssue[];
+  rows?: unknown[];
+  payload?: Record<string, unknown>;
+}
+
 export interface OrbitDict {
   a_km: number;
   e: number;
@@ -157,6 +173,9 @@ export interface VerifyResult {
   event_types: string[];
   initial_orbit: OrbitDict;
   final_orbit?: OrbitDict;
+  error?: string;
+  code?: string;
+  issues?: VerificationIssue[];
 }
 
 // Run result types ----------------------------------------------------------
