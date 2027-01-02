@@ -24,9 +24,10 @@ assert.ok(clockSource, "viewer clock formatter is present");
 
 const SOURCE = [
   clockSource,
-  ...["replayEnd", "canPlay", "load", "resetViewer", "seek", "syncTimeline", "setPlaying", "advance"].map(
-    viewerFunction,
-  ),
+  ...[
+    "replayEnd", "canPlay", "load", "resetViewer", "seek", "syncTimeline", "setPlaying",
+    "advance", "setupCams",
+  ].map(viewerFunction),
 ].join("\n");
 
 function createViewer() {
@@ -38,9 +39,14 @@ function createViewer() {
         max: 0,
         disabled: false,
         textContent: "",
+        options: [] as any[],
         classList: { add() {}, remove() {}, toggle() {} },
         setAttribute() {},
-        replaceChildren() {},
+        replaceChildren() { this.options = []; this.value = ""; },
+        add(option: any) {
+          this.options.push(option);
+          if (this.value === "") this.value = option.value;
+        },
       });
     }
     return elements.get(id);
@@ -48,10 +54,11 @@ function createViewer() {
   const sandbox: Record<string, any> = {
     R: null, mesh: null, T: 0, playing: false, selected: null, hits: [], lastEventKey: "",
     main: {}, globeView: {}, CAMS: 4, $,
+    Option: class { constructor(public text: string, public value: string) {} },
     // A scrubber that was just dragged keeps focus; the bar must still follow.
     document: { querySelectorAll: () => [], activeElement: $("scrub") },
     Orbit: class {}, PiecewiseOrbit: class {},
-    buildMesh: () => ({}), setupCams() {}, note() {},
+    buildMesh: () => ({}), note() {},
   };
   runInNewContext(SOURCE, sandbox);
   $("speed").value = "150";
@@ -189,4 +196,29 @@ test("loading a new scenario clears a finished replay and disables the controls"
   assert.equal(viewer.scrub.value, 0);
   assert.equal(viewer.scrub.max, 0);
   assert.equal(viewer.clock.textContent, "00:00 / 00:00");
+});
+
+test("follow-camera defaults are distinct when at least four objects exist", () => {
+  const viewer = createViewer();
+  viewer.state.R = {
+    platforms: [],
+    sats: JSON.parse(readFileSync(join(ROOT, "public", "demos", "orbital_watch.json"), "utf8")).objects,
+    sides: ["blue", "red"],
+  };
+  viewer.state.setupCams();
+  assert.deepEqual(
+    Array.from({ length: 4 }, (_, i) => viewer.state.$(`cam-${i}-pick`).value),
+    ["s0", "s1", "s2", "s3"],
+  );
+  assert.deepEqual(
+    Array.from({ length: 4 }, (_, i) => viewer.state.$(`cam-${i}-pick`).options[i].text),
+    ["Lookout-Alpha (satellite)", "Lookout-Bravo (satellite)",
+      "Lookout-Charlie (satellite)", "Courier (satellite)"],
+  );
+
+  const few = createViewer();
+  few.state.R = { platforms: [], sats: [{ name: "One" }, { name: "Two" }], sides: [] };
+  few.state.setupCams();
+  const selections = Array.from({ length: 4 }, (_, i) => few.state.$(`cam-${i}-pick`).value);
+  assert.deepEqual(new Set(selections), new Set(["s0", "s1"]));
 });

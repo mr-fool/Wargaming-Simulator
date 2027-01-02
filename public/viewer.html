@@ -742,15 +742,21 @@ function drawTheatre(units) {
 // ---- follow cameras -------------------------------------------------------------------------
 const CAMS = 4;
 function setupCams() {
-  const picks = [];
-  const first = pred => R.platforms.findIndex((p, i) => pred(p) && !picks.includes("p" + i));
+  const picks = new Set();
+  const first = pred => R.platforms.findIndex((p, i) => pred(p) && !picks.has("p" + i));
+  const fallback = () => {
+    const platform = R.platforms.findIndex((_, i) => !picks.has("p" + i));
+    if (platform >= 0) return "p" + platform;
+    const satellite = R.sats.findIndex((_, i) => !picks.has("s" + i));
+    if (satellite >= 0) return "s" + satellite;
+    return R.platforms.length ? "p0" : R.sats.length ? "s0" : null;
+  };
   const want = [p => p.side === R.sides[0] && p.icon === "fighter", p => p.side !== R.sides[0] && !p.mobile,
                 p => p.side !== R.sides[0] && p.mobile, p => p.icon === "drone"];
   for (let c = 0; c < CAMS; c++) {
-    let pick = null;
-    if (c === CAMS - 1 && R.sats.length) pick = "s0";
-    else { let i = first(want[c]); if (i < 0) i = first(() => true); if (i >= 0) pick = "p" + i; }
-    picks.push(pick);
+    const i = first(want[c]);
+    const pick = i >= 0 ? "p" + i : fallback();
+    if (pick) picks.add(pick);
     const sel = $(`cam-${c}-pick`);
     sel.replaceChildren();
     R.platforms.forEach((p, i) => sel.add(new Option(p.name, "p" + i)));
