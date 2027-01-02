@@ -1,0 +1,50 @@
+{
+  "domain": "air-ground",
+  "name": "Black Sky: EW Corridor",
+  "world": { "width": 300, "height": 200 },
+  "dt": 2,
+  "end_time": 2400,
+  "templates": {
+    "escort": {
+      "kind": "fighter", "domain": "air", "symbol": "f", "max_speed": 0.28, "hp": 1, "altitude": 10, "fuel": 1200,
+      "sensors": [{ "name": "escort radar", "range_km": 70, "p_detect": 0.85, "scan_s": 4, "domains": ["air"] }],
+      "weapons": [{ "name": "air missile", "range_km": 40, "speed_kms": 1, "pk": 0.5, "damage": 1, "ammo": 4, "reload_s": 8, "domains": ["air"] }],
+      "behaviors": ["engage", "retreat", "patrol", "hold"]
+    },
+    "jammer": {
+      "kind": "jammer", "domain": "air", "symbol": "j", "max_speed": 0.2, "hp": 1, "altitude": 9, "fuel": 1200,
+      "jammers": [{ "name": "noise jammer", "range_km": 100, "strength": 0.65 }],
+      "behaviors": ["orders", "retreat", "patrol", "hold"]
+    },
+    "strike": {
+      "kind": "bomber", "domain": "air", "symbol": "b", "max_speed": 0.22, "hp": 2, "altitude": 8, "fuel": 1600,
+      "sensors": [{ "name": "terrain-mapping radar", "range_km": 180, "p_detect": 0.85, "scan_s": 8, "domains": ["ground"] }],
+      "weapons": [{ "name": "stand-off missile", "range_km": 85, "speed_kms": 0.7, "pk": 0.75, "damage": 2, "ammo": 2, "reload_s": 20, "domains": ["ground"] }],
+      "behaviors": ["orders", "patrol", "hold"]
+    },
+    "coastal-radar": {
+      "kind": "radar", "domain": "ground", "symbol": "r", "hp": 2,
+      "sensors": [{ "name": "coastal search", "range_km": 135, "p_detect": 0.92, "scan_s": 4, "domains": ["air"] }],
+      "behaviors": ["hold"]
+    },
+    "battery": {
+      "kind": "launcher", "domain": "ground", "symbol": "l", "hp": 2,
+      "sensors": [{ "name": "fire control", "range_km": 55, "p_detect": 0.8, "scan_s": 4, "domains": ["air"] }],
+      "weapons": [{ "name": "coastal interceptor", "range_km": 38, "speed_kms": 0.9, "pk": 0.4, "damage": 1, "ammo": 6, "reload_s": 12, "domains": ["air"] }],
+      "behaviors": ["engage", "hold"]
+    }
+  },
+  "platforms": [
+    { "name": "Escort-1", "template": "escort", "side": "blue", "pos": [20, 125], "waypoints": [[110, 130], [195, 130]] },
+    { "name": "Escort-2", "template": "escort", "side": "blue", "pos": [20, 75], "waypoints": [[110, 75], [195, 75]] },
+    { "name": "Crow-1", "template": "jammer", "side": "blue", "pos": [25, 100], "waypoints": [[115, 100], [180, 100]] },
+    { "name": "Lancer-1", "template": "strike", "side": "blue", "pos": [10, 150], "waypoints": [[130, 150], [220, 150]] },
+    { "name": "Lancer-2", "template": "strike", "side": "blue", "pos": [10, 50], "waypoints": [[130, 50], [220, 50]] },
+    { "name": "Coast-North", "template": "coastal-radar", "side": "red", "pos": [205, 150] },
+    { "name": "Coast-South", "template": "coastal-radar", "side": "red", "pos": [205, 50] },
+    { "name": "Battery-North", "template": "battery", "side": "red", "pos": [250, 150] },
+    { "name": "Battery-South", "template": "battery", "side": "red", "pos": [250, 50] },
+    { "name": "Interceptor-North", "template": "escort", "side": "red", "pos": [160, 125] },
+    { "name": "Interceptor-South", "template": "escort", "side": "red", "pos": [160, 75] }
+  ]
+}

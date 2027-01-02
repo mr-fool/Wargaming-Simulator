@@ -1,0 +1,21 @@
+{
+  "domain": "space",
+  "name": "Kessler Grid: Orbital Denial",
+  "dt": 30,
+  "end_time": 10800,
+  "settings": { "conjunction_km": 18, "collision_km": 0.3, "debris_per_object": 8, "avoid_km": 4, "avoid_dv_kms": 0.025 },
+  "objects": [
+    { "name": "Anchor-Station", "side": "blue", "orbit": { "alt_km": 430, "inc_deg": 51.6, "raan_deg": 35, "u_deg": 5 }, "avoid": true, "dv_kms": 0.12, "payload": { "type": "station", "min_elev_deg": 5 } },
+    { "name": "Surveyor", "side": "blue", "orbit": { "alt_km": 460, "inc_deg": 97, "raan_deg": 220, "u_deg": 95 }, "avoid": true, "dv_kms": 0.18, "sensors": [{ "kind": "space", "range_km": 800, "sigma_km": 0.15, "p_detect": 0.9 }] },
+    { "name": "Guard-1", "side": "blue", "orbit": { "alt_km": 500, "inc_deg": 51.6, "raan_deg": 35, "u_deg": 35 }, "dv_kms": 0.5, "sequence": [{ "at": 3600, "do": "change_inclination", "inc_deg": 53 }] },
+    { "name": "Guard-2", "side": "blue", "orbit": { "alt_km": 520, "inc_deg": 98, "raan_deg": 220, "u_deg": 190 }, "dv_kms": 0.5, "avoid": true },
+    { "name": "Kite-1", "side": "red", "kind": "rocket body", "orbit": { "a_km": 6878, "e": 0.01, "inc_deg": 82, "raan_deg": 38, "argp_deg": 70, "m_deg": 220 }, "signature": 1.4 },
+    { "name": "Kite-2", "side": "red", "kind": "debris", "orbit": { "alt_km": 475, "inc_deg": 97, "raan_deg": 222, "u_deg": 112 }, "signature": 1.7 },
+    { "name": "Kite-3", "side": "red", "kind": "debris", "orbit": { "alt_km": 495, "inc_deg": 51.6, "raan_deg": 37, "u_deg": 208 }, "signature": 1.5 }
+  ],
+  "stations": [
+    { "name": "Polar Track", "side": "blue", "lat": 77, "lon": 20, "sensors": [{ "kind": "radar", "range_km": 3800, "min_elev_deg": 8, "sigma_km": 0.1, "p_detect": 0.95 }] },
+    { "name": "Equatorial Track", "side": "blue", "lat": 2, "lon": -65, "sensors": [{ "kind": "radar", "range_km": 3400, "min_elev_deg": 12, "sigma_km": 0.2, "p_detect": 0.88 }] },
+    { "name": "Optical Fence", "side": "red", "lat": 34, "lon": 104, "sensors": [{ "kind": "optical", "range_km": 40000, "min_elev_deg": 20, "sigma_km": 0.4, "p_detect": 0.8 }] }
+  ]
+}

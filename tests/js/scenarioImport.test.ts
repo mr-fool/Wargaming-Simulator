@@ -19,6 +19,7 @@ import type { CatalogueObject, Preset } from "../../src/lib/types.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCENARIOS = join(ROOT, "mini-services", "minisim-api", "minisim_pkg", "scenarios");
+const DEMOS = join(ROOT, "public", "demos");
 
 function bundled(name: string): Record<string, unknown> {
   return JSON.parse(readFileSync(join(SCENARIOS, `${name}.json`), "utf8"));
@@ -110,6 +111,22 @@ test("a space scenario loads objects and stations", () => {
   assert.equal(loaded.selectedId, loaded.spaceObjects[0].id);
   // The original spec is kept so unedited keys survive a round trip.
   assert.deepEqual(loaded.spaceObjects[0].spec, (data.objects as any)[0]);
+});
+
+test("an air-ground scenario loads its overhead satellites and stations for preview", () => {
+  const data = JSON.parse(readFileSync(join(DEMOS, "triad_convergence.json"), "utf8"));
+  const loaded = buildEditorState({
+    name: "triad_convergence",
+    data,
+    presets: PRESETS,
+    newId: counterIds(),
+  });
+
+  assert.equal(loaded.domain, "air-ground");
+  assert.equal(loaded.airUnits.length, data.platforms.length);
+  assert.equal(loaded.spaceObjects.length, data.space.satellites.length);
+  assert.equal(loaded.spaceStations.length, data.stations.length);
+  assert.equal(loaded.spaceObjects[0].spec?.name, "Overwatch-1");
 });
 
 test("catalogue references are resolved by name", () => {

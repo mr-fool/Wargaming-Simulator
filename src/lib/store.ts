@@ -78,6 +78,8 @@ interface AppState {
   // loaded scenario name (or "empty-space" / "scratch")
   scenarioName: string;
   scenarioTitle: string;
+  scenarioOrigin: "DEMO" | "REPLAY" | null;
+  setScenarioOrigin: (origin: "DEMO" | "REPLAY" | null) => void;
   setScenario: (name: string, title: string) => void;
   hydrateWorkspace: (workspace: WorkspaceData) => void;
 
@@ -142,11 +144,14 @@ export const useStore = create<AppState>((set) => ({
 
   scenarioName: "",
   scenarioTitle: "",
+  scenarioOrigin: null,
+  setScenarioOrigin: (origin) => set({ scenarioOrigin: origin }),
   setScenario: (name, title) => set({ scenarioName: name, scenarioTitle: title }),
   hydrateWorkspace: (workspace) =>
     set((s) => ({
       scenarioName: workspace.scenarioName,
       scenarioTitle: workspace.scenarioTitle,
+      scenarioOrigin: null,
       domain: workspace.domain,
       worldWidth: workspace.world.width ?? s.worldWidth,
       worldHeight: workspace.world.height ?? s.worldHeight,

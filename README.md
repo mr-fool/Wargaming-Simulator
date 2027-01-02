@@ -15,6 +15,9 @@ AI features talk to any GGUF model through
   native file dialog and persisted per-user (no hard-coded paths).
 - **Stream-ready** — AI model lifecycle is managed from the in-app settings
   panel, so you can start/stop the model live without leaving the app.
+- **Curated demo battles** — open the **File → Open / Demo Battles** browser to
+  load one of five validated battles, or import a local scenario/replay `.json`.
+  The workspace starts empty; a demo is only loaded when explicitly selected.
 
 ## Stack
 

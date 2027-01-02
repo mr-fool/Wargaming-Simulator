@@ -1,0 +1,73 @@
+{
+  "domain": "air-ground",
+  "name": "Iron Corridor",
+  "world": { "width": 300, "height": 200 },
+  "dt": 2,
+  "end_time": 2400,
+  "terrain": {
+    "hills": [
+      { "x": 150, "y": 100, "height_km": 1.2, "radius_km": 12 }
+    ]
+  },
+  "templates": {
+    "fighter": {
+      "kind": "fighter",
+      "domain": "air",
+      "symbol": "f",
+      "max_speed": 0.28,
+      "hp": 1,
+      "comms_km": 160,
+      "altitude": 9,
+      "fuel": 900,
+      "sensors": [{ "name": "fighter radar", "range_km": 65, "p_detect": 0.85, "scan_s": 4, "domains": ["air"] }],
+      "weapons": [{ "name": "escort missile", "range_km": 38, "speed_kms": 1, "pk": 0.5, "damage": 1, "ammo": 4, "reload_s": 8, "domains": ["air"] }],
+      "behaviors": ["engage", "retreat", "patrol", "hold"]
+    },
+    "drone": {
+      "kind": "drone",
+      "domain": "air",
+      "symbol": "d",
+      "icon": "drone",
+      "max_speed": 0.15,
+      "hp": 1,
+      "signature": 0.4,
+      "altitude": 0.6,
+      "fuel": 600,
+      "expendable": true,
+      "behaviors": ["orders", { "name": "one_way_attack", "pk": 0.7, "damage": 2, "blast_km": 1.5, "seek_km": 30 }]
+    },
+    "radar": {
+      "kind": "radar",
+      "domain": "ground",
+      "symbol": "r",
+      "hp": 2,
+      "sensors": [{ "name": "search radar", "range_km": 110, "p_detect": 0.9, "scan_s": 5, "domains": ["air"] }],
+      "behaviors": ["hold"]
+    },
+    "sam": {
+      "kind": "launcher",
+      "domain": "ground",
+      "symbol": "l",
+      "hp": 2,
+      "sensors": [{ "name": "fire control", "range_km": 55, "p_detect": 0.8, "scan_s": 4, "domains": ["air"] }],
+      "weapons": [{ "name": "SAM interceptor", "range_km": 42, "speed_kms": 0.9, "pk": 0.45, "damage": 1, "ammo": 8, "reload_s": 12, "domains": ["air"] }],
+      "behaviors": ["engage", "hold"]
+    }
+  },
+  "platforms": [
+    { "name": "Spear-1", "template": "fighter", "side": "blue", "pos": [20, 150], "waypoints": [[110, 150], [210, 145]] },
+    { "name": "Spear-2", "template": "fighter", "side": "blue", "pos": [20, 135], "waypoints": [[110, 135], [210, 130]] },
+    { "name": "Spear-3", "template": "fighter", "side": "blue", "pos": [20, 65], "waypoints": [[110, 65], [210, 70]] },
+    { "name": "Wasp-1", "template": "drone", "side": "blue", "pos": [35, 165], "waypoints": [[155, 165], [245, 145]] },
+    { "name": "Wasp-2", "template": "drone", "side": "blue", "pos": [35, 150], "waypoints": [[155, 150], [245, 145]] },
+    { "name": "Wasp-3", "template": "drone", "side": "blue", "pos": [35, 75], "waypoints": [[155, 75], [245, 65]] },
+    { "name": "Wasp-4", "template": "drone", "side": "blue", "pos": [35, 60], "waypoints": [[155, 60], [245, 65]] },
+    { "name": "Guard-1", "template": "fighter", "side": "red", "pos": [170, 150] },
+    { "name": "Guard-2", "template": "fighter", "side": "red", "pos": [170, 65] },
+    { "name": "North-Search", "template": "radar", "side": "red", "pos": [215, 145] },
+    { "name": "South-Search", "template": "radar", "side": "red", "pos": [215, 65] },
+    { "name": "North-SAM", "template": "sam", "side": "red", "pos": [245, 145] },
+    { "name": "Center-SAM", "template": "sam", "side": "red", "pos": [230, 105] },
+    { "name": "South-SAM", "template": "sam", "side": "red", "pos": [245, 65] }
+  ]
+}

@@ -15,6 +15,100 @@ import type { Preset } from "./types";
 
 export type IdFactory = (prefix: string) => string;
 
+export type OpenedJson =
+  | { kind: "scenario"; data: Record<string, unknown> }
+  | { kind: "replay"; data: Record<string, unknown> };
+
+export function parseOpenedJson(text: string): OpenedJson {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new Error("The selected file is not valid JSON.");
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error("The selected JSON must contain an object.");
+  }
+
+  const data = value as Record<string, unknown>;
+  if (data.format === "minisim-replay-1") {
+    if (
+      !Array.isArray(data.platforms) ||
+      !data.platforms.every(
+        (platform) =>
+          platform !== null &&
+          typeof platform === "object" &&
+          typeof (platform as Record<string, unknown>).name === "string",
+      ) ||
+      !Array.isArray(data.frames) ||
+      data.frames.length === 0 ||
+      !data.frames.every(
+        (frame) =>
+          frame !== null &&
+          typeof frame === "object" &&
+          Number.isFinite((frame as Record<string, unknown>).t) &&
+          Array.isArray((frame as Record<string, unknown>).p) &&
+          ((frame as Record<string, unknown>).p as unknown[]).every(
+            (position) =>
+              Array.isArray(position) &&
+              position.every((coordinate) =>
+                typeof coordinate === "number" && Number.isFinite(coordinate),
+              ),
+          ),
+      )
+    ) {
+      throw new Error("The replay file is missing valid platform frames.");
+    }
+    return { kind: "replay", data };
+  }
+  if (
+    data.domain === "space" &&
+    Array.isArray(data.objects) &&
+    ("frames" in data || "events" in data)
+  ) {
+    if (
+      !Array.isArray(data.frames) ||
+      data.frames.length === 0 ||
+      !Array.isArray(data.events) ||
+      !data.objects.every(
+        (object) =>
+          object !== null &&
+          typeof object === "object" &&
+          typeof (object as Record<string, unknown>).name === "string",
+      ) ||
+      !data.frames.every(
+        (frame) =>
+          frame !== null &&
+          typeof frame === "object" &&
+          Number.isFinite((frame as Record<string, unknown>).t) &&
+          (frame as Record<string, unknown>).states !== null &&
+          typeof (frame as Record<string, unknown>).states === "object",
+      )
+    ) {
+      throw new Error("The space replay is missing valid frames or events.");
+    }
+    return { kind: "replay", data };
+  }
+  if (
+    data.domain !== undefined &&
+    data.domain !== "space" &&
+    data.domain !== "air-ground"
+  ) {
+    throw new Error('Scenario domain must be "space" or "air-ground".');
+  }
+  const hasScenarioAssets =
+    Array.isArray(data.platforms) ||
+    Array.isArray(data.objects) ||
+    Array.isArray(data.satellites) ||
+    (data.space !== null &&
+      typeof data.space === "object" &&
+      Array.isArray((data.space as Record<string, unknown>).satellites));
+  if (!hasScenarioAssets) {
+    throw new Error("The selected JSON is neither a scenario nor a minisim replay.");
+  }
+  return { kind: "scenario", data };
+}
+
 export interface EditorWorld {
   width: number;
   height: number;
@@ -76,6 +170,34 @@ function toSpaceObjects(
       sensors: cloneAll(o.sensors),
       from_catalogue: o.from_catalogue as string | undefined,
       kind: o.kind as string | undefined,
+      spec: { ...spec },
+    };
+  });
+}
+
+function toOverheadObjects(data: Record<string, unknown>, id: IdFactory): SpaceObjectEntry[] {
+  const space = (data.space as Record<string, unknown>) || {};
+  const specs = [
+    ...objectsOf(space, "satellites"),
+    ...objectsOf(data, "satellites"),
+  ].filter((spec, index, all) =>
+    typeof spec.name !== "string" ||
+    all.findIndex((candidate) => candidate.name === spec.name) === index,
+  );
+  return specs.map((spec) => {
+    const sensor = (spec.sensor as Record<string, unknown>) || {};
+    return {
+      id: id("obj"),
+      presetKey: "leo-sat",
+      name: (spec.name as string) || "Satellite",
+      side: (spec.side as "blue" | "red") || "none",
+      orbit: (spec.orbit as SpaceOrbit) || { ...DEFAULT_ORBIT },
+      payload: typeof sensor.min_elev_deg === "number"
+        ? { type: "isr", min_elev_deg: sensor.min_elev_deg }
+        : null,
+      sequence: [],
+      sensors: Object.keys(sensor).length ? [sensor] : [],
+      kind: "satellite",
       spec: { ...spec },
     };
   });
@@ -146,8 +268,10 @@ export function buildEditorState(args: {
   const isSpace = data.domain === "space" || summary?.domain === "space";
   const world = (data.world as { width?: number; height?: number }) || {};
 
-  const spaceObjects = isSpace ? toSpaceObjects(data, catalogue, newId) : [];
-  const spaceStations = isSpace ? toSpaceStations(data, newId) : [];
+  const spaceObjects = isSpace
+    ? toSpaceObjects(data, catalogue, newId)
+    : toOverheadObjects(data, newId);
+  const spaceStations = toSpaceStations(data, newId);
   const airUnits = isSpace ? [] : toAirUnits(data, presets, newId);
 
   return {
