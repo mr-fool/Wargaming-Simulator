@@ -21,6 +21,24 @@ const FIGHTER: Preset = {
   defaults: { speed_kms: 0.28, altitude_km: 9 },
 };
 
+const COMBAT_FIGHTER: Preset = {
+  ...FIGHTER,
+  template: {
+    ...FIGHTER.template,
+    behaviors: ["engage", "orders", "retreat", "pursue", "hold"],
+    weapons: [{
+      name: "air missile",
+      range_km: 35,
+      speed_kms: 1,
+      pk: 0.5,
+      damage: 1,
+      ammo: 4,
+      reload_s: 8,
+      domains: ["air"],
+    }],
+  },
+};
+
 const SAT: Preset = {
   label: "LEO satellite",
   type: "space",
@@ -63,9 +81,15 @@ test("a new unit faces the battlefield centre", () => {
 });
 
 test("the spawn distance is clamped inside the world", () => {
-  // Half-height is 100 km, so the usable radius stops 2 km short of the edge.
+  // The requested distance is retained up to the edge in the chosen direction.
   const far = spawnPoint({ ...WORLD, spawnDistanceKm: 10_000, bearingRad: 0 });
-  assert.deepEqual(far.pos, [248, 100]);
+  assert.deepEqual(far.pos, [298, 100]);
+  const north = spawnPoint({
+    ...WORLD,
+    spawnDistanceKm: 10_000,
+    bearingRad: -Math.PI / 2,
+  });
+  assert.deepEqual(north.pos, [150, 2]);
 
   const negative = spawnPoint({ ...WORLD, spawnDistanceKm: -50, bearingRad: 0 });
   assert.deepEqual(negative.pos, [150, 100]);
@@ -93,6 +117,90 @@ test("a new air unit takes its defaults and a numbered callsign", () => {
   assert.equal(unit.altitude_km, 9);
   assert.equal(unit.speed_kms, 0.28);
   assert.equal(unit.template.kind, "fighter");
+});
+
+test("casual scratch fighters spawn on opposite flanks and converge on the center", () => {
+  const blue = createAirUnitFromPreset("mig-29", COMBAT_FIGHTER, {
+    existingCount: 0,
+    newId,
+    ...WORLD,
+    spawnDistanceKm: 130,
+    side: "blue",
+    casualAutoEngage: true,
+  });
+  const red = createAirUnitFromPreset("mig-29", COMBAT_FIGHTER, {
+    existingCount: 1,
+    newId,
+    ...WORLD,
+    spawnDistanceKm: 130,
+    side: "red",
+    casualAutoEngage: true,
+  });
+
+  assert.equal(blue.side, "blue");
+  assert.deepEqual(blue.pos, [20, 100]);
+  assert.equal(blue.heading_deg, 0);
+  assert.equal(red.side, "red");
+  assert.deepEqual(red.pos, [280, 100]);
+  assert.equal(red.heading_deg, 180);
+  assert.deepEqual(blue.waypoints, [[150, 100]]);
+  assert.deepEqual(blue.template.behaviors, [
+    "engage",
+    "orders",
+    "retreat",
+    "pursue",
+    "patrol",
+    "hold",
+  ]);
+  assert.deepEqual(COMBAT_FIGHTER.template.behaviors, [
+    "engage",
+    "orders",
+    "retreat",
+    "pursue",
+    "hold",
+  ]);
+});
+
+test("casual defaults preserve a preset's explicit route and AI behavior list", () => {
+  const customWeapon = {
+    name: "custom",
+    range_km: 12,
+    speed_kms: 1,
+    pk: 0.5,
+    damage: 1,
+    ammo: 2,
+    reload_s: 4,
+    domains: ["air"],
+  };
+  const customSensor = {
+    name: "custom sensor",
+    range_km: 23,
+    p_detect: 0.7,
+    scan_s: 5,
+  };
+  const preset: Preset = {
+    ...FIGHTER,
+    template: {
+      ...FIGHTER.template,
+      waypoints: [[30, 40]],
+      behaviors: ["engage", "hold"],
+      weapons: [customWeapon],
+      sensors: [customSensor],
+    },
+  };
+  const unit = createAirUnitFromPreset("custom", preset, {
+    existingCount: 0,
+    newId,
+    ...WORLD,
+    spawnDistanceKm: 130,
+    casualAutoEngage: true,
+  });
+
+  assert.equal(unit.waypoints, undefined);
+  assert.deepEqual(unit.template.waypoints, [[30, 40]]);
+  assert.deepEqual(unit.template.behaviors, ["engage", "hold"]);
+  assert.deepEqual(unit.template.weapons, [customWeapon]);
+  assert.deepEqual(unit.template.sensors, [customSensor]);
 });
 
 test("editing a new unit's template does not mutate the preset", () => {

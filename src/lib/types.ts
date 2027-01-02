@@ -80,6 +80,7 @@ export interface UnitTemplate {
   weapons?: PresetWeapon[];
   jammers?: PresetJammer[];
   behaviors?: string[];
+  waypoints?: number[][];
 }
 
 export interface PresetDefaults {

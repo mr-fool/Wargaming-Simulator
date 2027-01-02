@@ -279,6 +279,32 @@ test("the template backfill adds the movement fields the engine needs", () => {
   assert.equal(templates["mig-29"].comms_km, 150);
 });
 
+test("editable speed, waypoints, sensors, weapons and AI settings reach the scenario", () => {
+  const unit = airUnit({
+    speed_kms: 0.42,
+    waypoints: [[250, 100]],
+    template: {
+      kind: "fighter",
+      max_speed: 0.28,
+      behaviors: ["engage", "patrol"],
+      sensors: [{ name: "custom radar", range_km: 120 }],
+      weapons: [{ name: "custom missile", range_km: 60, ammo: 2 }],
+    },
+  });
+  resetStore({ domain: "air-ground", airUnits: [unit] });
+  const scenario = buildCurrentScenario();
+  const platform = (scenario.platforms as Record<string, any>[])[0];
+  const template = (scenario.templates as Record<string, any>)["mig-29"];
+
+  assert.equal(platform.heading, unit.heading_deg);
+  assert.equal(platform.speed_kms, 0.42);
+  assert.equal(template.max_speed, 0.42);
+  assert.deepEqual(platform.waypoints, [[250, 100]]);
+  assert.deepEqual(template.behaviors, ["engage", "patrol"]);
+  assert.deepEqual(template.sensors, [{ name: "custom radar", range_km: 120 }]);
+  assert.deepEqual(template.weapons, [{ name: "custom missile", range_km: 60, ammo: 2 }]);
+});
+
 test("a ground preset without a speed backfills as immobile", () => {
   resetStore({
     domain: "air-ground",

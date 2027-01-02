@@ -115,11 +115,6 @@ def run_airground(scn: dict, seed):
         # The replay is built from the platforms' own state, so the per-step
         # position history would only cost memory. render.py still asks for it.
         sim.record_history = False
-        # minisim's loader has no "heading" key; apply the editor's value
-        # (degrees, 0 = +x, counter-clockwise, as in sim.bearing).
-        for spec in scn.get("platforms", []):
-            if "heading" in spec and spec.get("name") in sim.platforms:
-                sim.platforms[spec["name"]].heading = float(spec["heading"])
         # attach replay observer (Simulation.step calls on_start on the first step)
         rep = adaptors.Replay(every=5.0)
         sim.observers.append(rep)
