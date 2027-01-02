@@ -272,11 +272,13 @@ export function Viewer3D({ result, resetVersion, onReady }: Props) {
   );
 
   const shellRef = useRef(shell);
+  const replayRef = useRef(result !== null);
   const lastResetVersion = useRef(resetVersion);
   const previousResult = useRef(result);
   useEffect(() => {
     shellRef.current = shell;
-  }, [shell]);
+    replayRef.current = result !== null;
+  }, [shell, result]);
 
   const postReset = useCallback(() => {
     const win = iframeRef.current?.contentWindow;
@@ -292,7 +294,7 @@ export function Viewer3D({ result, resetVersion, onReady }: Props) {
     }
   }, []);
 
-  const postShell = useCallback((payload: any) => {
+  const postShell = useCallback((payload: any, autoplay: boolean) => {
     const win = iframeRef.current?.contentWindow;
     if (!win) return;
     // The viewer is served from our own origin, so messages are addressed to
@@ -301,7 +303,12 @@ export function Viewer3D({ result, resetVersion, onReady }: Props) {
     const target = window.location.origin;
     try {
       win.postMessage(
-        { type: "minisim-replay", data: payload, source: `Ran ${payload.name}` },
+        {
+          type: "minisim-replay",
+          data: payload,
+          source: `Ran ${payload.name}`,
+          autoplay,
+        },
         target === "null" ? "*" : target,
       );
     } catch {
@@ -316,7 +323,7 @@ export function Viewer3D({ result, resetVersion, onReady }: Props) {
     lastResetVersion.current = resetVersion;
     previousResult.current = result;
     if (resetRequested) postReset();
-    postShell(shell);
+    postShell(shell, result !== null);
   }, [result, resetVersion, shell, postReset, postShell]);
 
   const handleLoad = useCallback(() => {
@@ -324,7 +331,7 @@ export function Viewer3D({ result, resetVersion, onReady }: Props) {
     setTimeout(() => {
       if (shellRef.current) {
         postReset();
-        postShell(shellRef.current);
+        postShell(shellRef.current, replayRef.current);
       }
     }, 300);
   }, [onReady, postReset, postShell]);

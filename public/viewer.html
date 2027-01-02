@@ -964,7 +964,7 @@ if (window.parent !== window) {
 }
 
 // Listen for replay data posted from the parent React app (the Wargaming Simulator UI).
-// Message shape: { type: "minisim-replay", data: <replay-json>, source: "..." }
+// Message shape: { type: "minisim-replay", data: <replay-json>, source: "...", autoplay: true|false }
 // Only the embedding parent may drive the viewer, and only from our own origin:
 // any other window (an ad frame, a popup) can otherwise push data in.
 const PARENT_ORIGIN = window.location.origin;
@@ -990,7 +990,7 @@ window.addEventListener("message", (ev) => {
     if (!trustedParent(ev)) return;
     try {
       load(msg.data, msg.source || "Loaded from Wargaming Simulator");
-      setPlaying(true);
+      setPlaying(msg.autoplay === true);
       // Acknowledge so the parent knows the viewer is ready and received the data.
       replyTo(ev, { type: "minisim-replay-ack", ok: true });
     } catch (err) {
